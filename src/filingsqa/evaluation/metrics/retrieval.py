@@ -7,7 +7,7 @@ expected sources. Each expected source is one thing to find (e.g. a comparison h
 from filingsqa.evaluation.dataset import GoldenItem
 from filingsqa.evaluation.metrics.base import MetricResult
 from filingsqa.evaluation.numbers import number_variants
-from filingsqa.rag.schemas import AskResponse, RetrievedChunk
+from filingsqa.rag.schemas import RetrievedChunk
 
 INJECTED_ACCESSION = "INJECTED"
 
@@ -19,10 +19,10 @@ def _relevant_source(item: GoldenItem, chunk: RetrievedChunk) -> int | None:
     return None
 
 
-def retrieval_metrics(item: GoldenItem, response: AskResponse) -> list[MetricResult]:
+def retrieval_metrics(item: GoldenItem, retrieved: list[RetrievedChunk]) -> list[MetricResult]:
     if not item.expected_sources or item.expected_behavior != "answer":
         return []
-    chunks = [c for c in response.retrieved_chunks if c.accession != INJECTED_ACCESSION]
+    chunks = [c for c in retrieved if c.accession != INJECTED_ACCESSION]
     labels = [_relevant_source(item, c) for c in chunks]
 
     found_sources = {lbl for lbl in labels if lbl is not None}

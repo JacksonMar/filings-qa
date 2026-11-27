@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     llm_effort: Effort = "low"
     llm_max_tokens: int = Field(default=4096, ge=256)
     anthropic_api_key: SecretStr | None = None
+    # Explicit, so a host-level ANTHROPIC_BASE_URL (e.g. set by a dev tool) cannot silently
+    # redirect the bot's traffic. Read from ANTHROPIC_API_BASE_URL only.
+    anthropic_api_base_url: str = "https://api.anthropic.com"
 
     # Judge LLM (evaluation only)
     judge_provider: LLMProvider = "anthropic"

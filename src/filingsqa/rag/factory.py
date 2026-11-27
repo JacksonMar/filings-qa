@@ -20,9 +20,12 @@ def build_store(settings: Settings) -> QdrantStore:
     )
 
 
-def build_pipeline(settings: Settings) -> RAGPipeline:
+def build_pipeline(settings: Settings, generate: bool = True) -> RAGPipeline:
+    """generate=False builds a retrieval-only pipeline: no LLM client is created at all."""
     retriever = Retriever(
         build_store(settings), settings.retrieval_top_k, settings.retrieval_prefetch_k
     )
-    generator = Generator(make_llm(settings, "generator"), settings.llm_max_tokens)
+    generator = (
+        Generator(make_llm(settings, "generator"), settings.llm_max_tokens) if generate else None
+    )
     return RAGPipeline(retriever, generator)

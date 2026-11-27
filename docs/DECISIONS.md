@@ -352,3 +352,22 @@ filings use edgartools boundaries; the differential test agrees on the other 12.
 **Alternatives.** edgartools for everything (simplest, but loses our tested table handling and the
 oracle relationship); our parser for everything (needs a cross-reference/TOC-link resolver: weeks,
 not evenings). Cost: ingestion takes ~70 s instead of ~14 s for 15 filings.
+
+## ADR-028: Deterministic hybrid fusion in our code; retrieval-only eval (amends ADR-014)
+**Context.** The first retrieval-only eval on golden_v1 was not reproducible: identical runs
+returned different top-8 contexts for half of the items (BUG-5), because Qdrant's built-in RRF
+produced many equal scores and broke ties arbitrarily. An eval whose system under test is
+non-deterministic in retrieval cannot attribute a score change to a code change.
+**Decision.** Run the dense and the BM25 search as two separate Qdrant queries and fuse them with
+Reciprocal Rank Fusion in Python: `score = sum 1/(60 + rank)`, ties broken by best single rank,
+then chunk_id. Dense search uses `exact=True` (4k vectors: no measurable cost; removes HNSW
+approximation). Added `--retrieval-only` to the eval runner: filters + hybrid search are scored
+without creating an LLM client, so retrieval can be measured (and tuned) for free.
+**Finding on metrics.** Section-level `recall_at_k` is near 1.0 and says little (EV-5); for
+numeric items the chunk-level `context_has_numbers` is the retrieval metric that matters.
+**Measured (golden_v1, retrieval only, after the fix):** context_has_numbers by top_k:
+k=8: 0.61 overall / 0.69 numeric / 0.30 comparison; k=16: 0.79 / 0.88 / 0.45;
+k=20: 0.82 / 0.92 / 0.47; k=30: 0.88 / 0.96 / 0.58. contextual_precision falls from 0.71 (k=8)
+to 0.59 (k=30). Choosing k is a cost/recall trade-off, decided separately.
+**Alternatives.** Keep Qdrant fusion and only sort by (score, id) client-side (ties beyond the
+returned limit stay non-deterministic); DBSF fusion (score-based, sensitive to score scales).

@@ -25,7 +25,7 @@ NO_CONTEXT_ANSWER = (
 MODEL_REFUSAL_ANSWER = "I can't help with this request."
 
 
-def _retrieved(hits: list[SearchHit]) -> list[RetrievedChunk]:
+def to_retrieved_chunks(hits: list[SearchHit]) -> list[RetrievedChunk]:
     return [
         RetrievedChunk(
             doc_id=i,
@@ -46,7 +46,8 @@ def _retrieved(hits: list[SearchHit]) -> list[RetrievedChunk]:
 
 
 class RAGPipeline:
-    def __init__(self, retriever: Retriever, generator: Generator) -> None:
+    def __init__(self, retriever: Retriever, generator: Generator | None) -> None:
+        # generator=None: retrieval-only pipeline (e.g. evaluating retrieval without an LLM)
         self.retriever = retriever
         self.generator = generator
 
@@ -64,11 +65,16 @@ class RAGPipeline:
             fiscal_periods=(request.fiscal_period,) if request.fiscal_period else (),
         )
 
-    def ask(self, request: AskRequest) -> AskResponse:
-        started = time.perf_counter()
+    def retrieve(self, request: AskRequest) -> tuple[SearchFilter, list[SearchHit]]:
         flt = self.build_filter(request)
-        hits = self.retriever.retrieve(request.question, flt, request.top_k)
-        chunks = _retrieved(hits)
+        return flt, self.retriever.retrieve(request.question, flt, request.top_k)
+
+    def ask(self, request: AskRequest) -> AskResponse:
+        if self.generator is None:
+            raise RuntimeError("retrieval-only pipeline: no generator configured")
+        started = time.perf_counter()
+        flt, hits = self.retrieve(request)
+        chunks = to_retrieved_chunks(hits)
         meta = AnswerMeta(prompt_version=PROMPT_VERSION)
 
         if not hits:

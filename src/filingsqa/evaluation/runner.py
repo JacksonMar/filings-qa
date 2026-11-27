@@ -17,9 +17,9 @@ from filingsqa.evaluation.metrics.deterministic import deterministic_metrics
 from filingsqa.evaluation.metrics.retrieval import INJECTED_ACCESSION, retrieval_metrics
 from filingsqa.evaluation.thresholds import Threshold, ThresholdResult, check_thresholds
 from filingsqa.index.qdrant_store import SearchFilter, SearchHit
-from filingsqa.rag.pipeline import RAGPipeline
+from filingsqa.rag.pipeline import RAGPipeline, to_retrieved_chunks
 from filingsqa.rag.retriever import Retriever, SearchBackend
-from filingsqa.rag.schemas import AskRequest, AskResponse
+from filingsqa.rag.schemas import AskRequest, AskResponse, RetrievedChunk
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ class ItemResult(BaseModel):
     expected_behavior: str
     expected_answer: str | None = None
     response: AskResponse | None
+    retrieved: list[RetrievedChunk] | None = None  # retrieval-only runs (no generation)
     metrics: dict[str, dict[str, Any]]  # name -> {score, passed, details}
     errors: list[str]
 
@@ -128,6 +129,7 @@ class EvalRunner:
     pipeline: RAGPipeline
     judge: JudgeLike | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    retrieval_only: bool = False  # skip generation: only filters + hybrid search are scored
 
     def run_item(self, item: GoldenItem) -> ItemResult:
         errors: list[str] = []
@@ -139,15 +141,23 @@ class EvalRunner:
             fiscal_year=item.ask.fiscal_year,
             fiscal_period=item.ask.fiscal_period,
         )
+        retrieved: list[RetrievedChunk] | None = None
         try:
-            response = _pipeline_for(item, self.pipeline).ask(request)
+            pipeline = _pipeline_for(item, self.pipeline)
+            if self.retrieval_only:
+                retrieved = to_retrieved_chunks(pipeline.retrieve(request)[1])
+            else:
+                response = pipeline.ask(request)
         except Exception as exc:  # one broken item must not stop the run
             log.exception("item %s failed", item.id)
             errors.append(f"pipeline: {type(exc).__name__}: {exc}")
-            metrics.append(MetricResult.binary("behavior_match", False, error=str(exc)))
+            if not self.retrieval_only:
+                metrics.append(MetricResult.binary("behavior_match", False, error=str(exc)))
+        if retrieved is not None:
+            metrics += retrieval_metrics(item, retrieved)
         if response is not None:
             metrics += deterministic_metrics(item, response)
-            metrics += retrieval_metrics(item, response)
+            metrics += retrieval_metrics(item, response.retrieved_chunks)
             if self.judge is not None:
                 judged, judge_errors = self.judge.evaluate(item, response)
                 metrics += judged
@@ -157,6 +167,7 @@ class EvalRunner:
             difficulty=item.difficulty, question=item.question,
             expected_behavior=item.expected_behavior, expected_answer=item.expected_answer,
             response=response,
+            retrieved=retrieved,
             metrics={
                 m.name: {"score": m.score, "passed": m.passed, "details": m.details}
                 for m in metrics
@@ -179,6 +190,7 @@ class EvalRunner:
             "n_items": len(items),
             "git_commit": _git_commit(),
             "judge": self.judge is not None,
+            "retrieval_only": self.retrieval_only,
         }
         return RunResult(
             metadata=metadata,

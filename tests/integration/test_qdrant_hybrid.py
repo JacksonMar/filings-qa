@@ -109,3 +109,13 @@ def test_payload_round_trips(store):
 
     assert hit.payload["text"] == CHUNKS[5].text
     assert hit.payload["source_url"] == CHUNKS[5].filing.source_url
+
+
+def test_repeated_identical_queries_return_identical_results(store):
+    """Regression (BUG-5): retrieval must be reproducible for the eval to mean anything."""
+    runs = {
+        tuple(h.chunk_id for h in store.hybrid_search("revenue net sales", SearchFilter(), 4, 20))
+        for _ in range(10)
+    }
+
+    assert len(runs) == 1

@@ -20,7 +20,9 @@ def make_llm(settings: Settings, role: Literal["generator", "judge"] = "generato
 
     if provider != "anthropic":  # pragma: no cover - Literal type already restricts this
         raise ValueError(f"unsupported provider {provider!r}")
-    llm: LLMClient = AnthropicLLM(model=model, effort=effort, api_key=key)
+    llm: LLMClient = AnthropicLLM(
+        model=model, effort=effort, api_key=key, base_url=settings.anthropic_api_base_url
+    )
     if settings.llm_cache_enabled:
         llm = CachingLLM(llm, settings.llm_cache_dir)
     return llm

@@ -5,12 +5,12 @@ Logged from Phase 2 onward.
 
 ## Bot defects
 
-None logged yet: the bot has not been run against the golden dataset (no SEC data / API key in
-the development sandbox so far). Entries will be added from the first real eval run.
+Found with the retrieval-only eval (`filingsqa eval run --retrieval-only`) on golden_v1; the
+generator has not been run yet (no API key in the development environment).
 
 | ID | Category | Symptom | Detected by | Root cause | Fix | Regression test |
 |----|----------|---------|-------------|------------|-----|-----------------|
-| - | - | - | - | - | - | - |
+| BUG-5 | retrieval | The same question got a different top-8 context from call to call: two identical full eval runs differed on 111 of 214 items; eval scores drifted between runs (context_has_numbers 0.56 vs 0.55) | Comparing the retrieved chunk IDs of two identical retrieval-only runs | Qdrant's built-in RRF returned many equal scores (e.g. 0.5, 0.5, 0.25, 0.25) and ordered ties differently per call | RRF computed in our code with the standard k=60 and an explicit tie-break (fused score, best rank, chunk_id); dense search exact (4k vectors). Before -> after: 111 -> 0 differing items between runs; context_has_numbers at k=8 0.55 -> 0.61 | `test_rrf_ties_are_broken_deterministically`, `test_repeated_identical_queries_return_identical_results` (integration) |
 
 ### How to log a bot defect
 1. Find it in `report.md` of an eval run (failures section, unit mix-ups, gate failures).
@@ -40,3 +40,4 @@ Found while building the suite. Logged because a wrong eval produces false bug r
 | EV-2 | `hallucination_free` was 0.0 while DeepEval marked the case as passed | Probing DeepEval with a scripted fake judge | DeepEval 4.x flipped `HallucinationMetric` to higher-is-better; our code inverted the score and used a max-style threshold (0.3) | Removed inversion, threshold 0.7 as a minimum | `test_hallucination_direction_is_higher_is_better` |
 | EV-3 | 4 hand-written key facts not found in the filings (MSFT "Amazon"/"Google" competitors, Tesla "Autopilot" risk, NVIDIA fiscal-year wording) | `dataset validate` key-fact check against the real chunks | Items written from prior knowledge: the FY2026 MSFT 10-K no longer names competitors; Tesla discusses Autopilot only in legal proceedings; NVIDIA's accounting policies sit under Item 15 | Rewrote two questions from the actual filing text, fixed NVIDIA's expected sections (before building golden_v1) | `dataset validate` (0 errors, 0 key-fact warnings) |
 | EV-4 | The CI smoke subset of golden_v1 contained no prompt-injection item, so the `forbidden_phrases` gate would always be "skipped" | Inspecting the smoke subset after the first real build | Hash order within a category: rare subcategories could be left out entirely | Smoke sampling is round-robin over subcategories within each category | `test_smoke_subset_covers_every_subcategory_when_quota_allows` |
+| EV-5 | `recall_at_k` was 0.99-1.00 on numeric and qualitative items while the right number was missing from the context for a third of numeric items | First retrieval-only run: comparing `recall_at_k` with `context_has_numbers` | Section-level relevance is too coarse: a 10-K Item 8 or Item 15 has 100+ chunks, so "any chunk of the right section" is almost always retrieved | Documented; for numeric items `context_has_numbers` (chunk-level: the expected value is in the retrieved text) is the retrieval metric to gate on | Discussed in ADR-028 |

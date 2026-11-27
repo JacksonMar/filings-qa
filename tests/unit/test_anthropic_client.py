@@ -88,3 +88,24 @@ def test_free_text_request_has_no_format(llm_and_calls):
 
     assert calls[0]["output_config"] == {"effort": "low"}
     assert resp.text == "plain"
+
+
+def test_base_url_ignores_host_environment(monkeypatch):
+    """Hardening: a host-level ANTHROPIC_BASE_URL must not redirect the bot's traffic."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://some-internal-proxy.local")
+
+    llm = AnthropicLLM("m", "low", api_key="k")
+
+    assert str(llm._client.base_url).rstrip("/") == "https://api.anthropic.com"
+
+
+def test_settings_base_url_is_used(monkeypatch):
+    from filingsqa.config import Settings
+    from filingsqa.llm.factory import make_llm
+
+    monkeypatch.setenv("ANTHROPIC_API_BASE_URL", "https://gateway.example.com")
+    monkeypatch.setenv("LLM_CACHE_ENABLED", "false")
+
+    llm = make_llm(Settings(anthropic_api_key="k"))
+
+    assert str(llm._client.base_url).rstrip("/") == "https://gateway.example.com"
