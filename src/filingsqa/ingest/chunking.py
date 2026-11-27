@@ -5,11 +5,10 @@ Rules:
 - Text: paragraphs are packed up to `max_words`; a paragraph longer than that is split on
   sentence boundaries. Consecutive text chunks overlap by up to `overlap_words` (whole trailing
   paragraphs, so overlap never cuts a sentence).
-- Tables: a table is its own chunk, never mixed with prose. Up to two short paragraphs right
-  above it (statement title + units: "CONSOLIDATED BALANCE SHEETS" / "(In millions)") are
-  repeated in the table chunk as its caption (ADR-030), because a number without its unit is
-  useless and a row without its statement title is hard to retrieve. Big tables are split by
-  rows, repeating the first row.
+- Tables: a table is its own chunk, never mixed with prose. The short paragraph right before it
+  (typically the units line, e.g. "(In millions)") is repeated in the table chunk as its caption,
+  because a number without its unit is useless. A two-line caption was measured and rejected
+  (ADR-030). Big tables are split by rows, repeating the first row.
 - Every chunk carries a `context` header (company, form, fiscal period, section) used for
   embedding, so a chunk is self-describing even out of context.
 """
@@ -30,9 +29,9 @@ class ChunkingConfig:
     overlap_words: int = 60
     max_table_words: int = 800
     max_caption_words: int = 40
-    # How many short text blocks right above a table form its caption. 2 keeps the statement
-    # title ("CONSOLIDATED BALANCE SHEETS") together with the units line ("(In millions)").
-    max_caption_blocks: int = 2
+    # How many short text blocks right above a table form its caption. 2 was tried to keep the
+    # statement title with the units line and made retrieval worse (ADR-030), so 1 it is.
+    max_caption_blocks: int = 1
 
 
 def word_count(text: str) -> int:

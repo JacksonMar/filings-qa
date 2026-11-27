@@ -145,7 +145,7 @@ def test_empty_section_produces_no_chunks(meta):
     assert chunk_sections([Section("item_1b", "Unresolved Staff Comments", [])], meta, CFG) == []
 
 
-def test_table_caption_keeps_statement_title_and_units(meta):
+def test_two_block_caption_keeps_statement_title_and_units(meta):
     section = Section("item_8", "FS", [
         Block("text", "The Company's results are below. " * 10),  # long: not part of the caption
         Block("text", "CONSOLIDATED BALANCE SHEETS"),
@@ -153,7 +153,11 @@ def test_table_caption_keeps_statement_title_and_units(meta):
         Block("table", "Total assets | $206,803 | $111,601"),
     ])  # fmt: skip
 
-    table = next(c for c in chunk_sections([section], meta, CFG) if c.content_type == "table")
+    table = next(
+        c
+        for c in chunk_sections([section], meta, ChunkingConfig(max_caption_blocks=2))
+        if c.content_type == "table"
+    )
 
     assert (
         table.text

@@ -395,3 +395,22 @@ reaches 0.58 on comparisons at ~2x the prompt); LLM query rewriting (cost, new f
 ("(In millions)") while the statement title ("CONSOLIDATED BALANCE SHEETS") sits one block
 higher, plus vocabulary gaps ("operating income" vs "Income from operations"). Next experiment:
 a two-line table caption at chunking time.
+
+## ADR-030: Two-line table captions — tried and rejected
+**Context.** After ADR-029, 16 golden items still missed the expected number in the context;
+several were statement tables captioned only with the units line ("(In millions)") while the
+statement title ("Consolidated Balance Sheets") sat one block higher.
+**Experiment.** Caption = up to two short (<= 40 words) text blocks directly above a table
+(`ChunkingConfig.max_caption_blocks=2`). Same chunk IDs (the dataset stays valid); 707 of 1467
+table chunks changed. Indexed into a separate collection and compared with the retrieval-only
+eval on golden_v1 against the current index.
+**Result: worse.** context_has_numbers 0.90 -> 0.84 overall, numeric 0.90 -> 0.86, comparison
+0.90 -> 0.77; per item: better 0, worse 11; none of the 16 targeted misses fixed.
+**Why.** The titles were captured as intended (balance sheets now start with "Consolidated
+Balance Sheets"), but a long statement chunk is dominated by its rows, so the title did not lift
+it. Meanwhile the "short block above a table" rule also captured noise: page headers
+("JPMorgan Chase & Co.", 21 chunks), "Item 1", "(Continued)", and cross-reference sentences
+("Refer to Item 1A. Risk Factors ..."), which pushed good chunks down.
+**Decision.** Keep one caption block. The parameter stays for future experiments. A better
+approach would need a real title detector (heading style or all-caps statement names) or
+smaller statement chunks; not pursued now.
