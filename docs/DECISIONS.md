@@ -371,3 +371,27 @@ k=20: 0.82 / 0.92 / 0.47; k=30: 0.88 / 0.96 / 0.58. contextual_precision falls f
 to 0.59 (k=30). Choosing k is a cost/recall trade-off, decided separately.
 **Alternatives.** Keep Qdrant fusion and only sort by (score, id) client-side (ties beyond the
 returned limit stay non-deterministic); DBSF fusion (score-based, sensitive to score scales).
+
+## ADR-029: top_k=16, per-company quota for comparisons, soft period boost
+**Context.** Retrieval-only eval on golden_v1 (ADR-028): at k=8 the expected number reached the
+context for 69% of numeric items and only 30% of comparisons. Diagnosis: the chunks holding the
+numbers exist but rank 9-50, and in a two-company question each company got only k/2 slots.
+**Decision.** (1) `top_k=16` (k sweep: 8/12/16/20/30 -> numeric 0.69/0.82/0.88/0.92/0.96;
+16 doubles the prompt instead of tripling it). (2) Comparisons give **each** company k chunks
+(`retrieval_multi_ticker=each`), so the context grows only for multi-company questions.
+(3) **Soft period boost**: fiscal years ("fiscal year 2026", "FY25") and the form implied by the
+wording ("quarter" -> 10-Q, "fiscal year"/"annual" -> 10-K) become a *boost*, not a filter: the
+dense and BM25 searches are repeated restricted to the hinted year/form and all four ranked lists
+are fused with RRF. Matching chunks rise; others (e.g. prior-year comparatives in another
+filing) remain retrievable. Plain calendar years ("in 2026") give no hint on purpose.
+**Measured at k=16 (context_has_numbers all / numeric / comparison; mrr; contextual precision):**
+split, no boost 0.79 / 0.88 / 0.45; 0.80; 0.65 -> split + boost 0.85 / 0.90 / 0.68; 0.91; 0.80
+-> each, no boost 0.81 / 0.88 / 0.58; 0.80; 0.64 -> **each + boost 0.90 / 0.90 / 0.90; 0.91;
+0.80**. Per item vs. baseline: context_has_numbers better on 22, worse on 0; mrr better on 42,
+worse on 0. Average context 17.8 chunks (comparisons 32).
+**Alternatives.** Hard fiscal-year filter (hides comparatives, ADR-015); larger k only (k=30
+reaches 0.58 on comparisons at ~2x the prompt); LLM query rewriting (cost, new failure mode).
+**Remaining misses (16):** mostly statement tables whose chunk caption is only the units line
+("(In millions)") while the statement title ("CONSOLIDATED BALANCE SHEETS") sits one block
+higher, plus vocabulary gaps ("operating income" vs "Income from operations"). Next experiment:
+a two-line table caption at chunking time.

@@ -72,9 +72,14 @@ class InjectingBackend:
         self.doc = doc
 
     def hybrid_search(
-        self, query: str, flt: SearchFilter, limit: int, prefetch_limit: int
+        self,
+        query: str,
+        flt: SearchFilter,
+        limit: int,
+        prefetch_limit: int,
+        boost: SearchFilter | None = None,
     ) -> list[SearchHit]:
-        hits = self.inner.hybrid_search(query, flt, limit, prefetch_limit)
+        hits = self.inner.hybrid_search(query, flt, limit, prefetch_limit, boost)
         if flt.tickers and self.doc.ticker not in flt.tickers:
             return hits
         payload: dict[str, Any] = {

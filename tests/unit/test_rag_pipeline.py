@@ -107,3 +107,17 @@ def test_invalid_citations_surface_in_response():
 
     assert resp.citations == []
     assert resp.invalid_citation_ids == [5]
+
+
+def test_period_boost_only_when_enabled_and_no_explicit_filter():
+    backend = FakeSearchBackend(HITS)
+    on = RAGPipeline(Retriever(backend), Generator(FakeLLM(_reply("x", []))), period_boost=True)
+    off = RAGPipeline(Retriever(backend), Generator(FakeLLM(_reply("x", []))), period_boost=False)
+
+    on.ask(AskRequest(question="NVIDIA revenue for fiscal year 2026?"))
+    on.ask(AskRequest(question="NVIDIA revenue?", fiscal_year=2026))
+    off.ask(AskRequest(question="NVIDIA revenue for fiscal year 2026?"))
+
+    assert backend.boosts[0].fiscal_years == (2026,)
+    assert backend.boosts[0].forms == ("10-K",)
+    assert backend.boosts[1:] == [None, None]

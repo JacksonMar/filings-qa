@@ -54,3 +54,11 @@ def test_rrf_ties_are_broken_deterministically():
     second = reciprocal_rank_fusion([_rows("y", "q"), _rows("x", "p")], limit=4)
 
     assert [h.chunk_id for h in first] == [h.chunk_id for h in second] == ["x", "y", "p", "q"]
+
+
+def test_merged_filter_keeps_own_values_and_fills_gaps():
+    own = SearchFilter(tickers=("AAPL",), forms=("10-Q",))
+
+    merged = own.merged(SearchFilter(fiscal_years=(2026,), forms=("10-K",)))
+
+    assert merged == SearchFilter(tickers=("AAPL",), fiscal_years=(2026,), forms=("10-Q",))

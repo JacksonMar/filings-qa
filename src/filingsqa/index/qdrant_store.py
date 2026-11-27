@@ -61,6 +61,16 @@ class SearchFilter:
     forms: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()
 
+    def merged(self, other: "SearchFilter") -> "SearchFilter":
+        """Field-wise: keep our value, or take the other's where ours is empty."""
+        return SearchFilter(
+            tickers=self.tickers or other.tickers,
+            fiscal_years=self.fiscal_years or other.fiscal_years,
+            fiscal_periods=self.fiscal_periods or other.fiscal_periods,
+            forms=self.forms or other.forms,
+            sections=self.sections or other.sections,
+        )
+
     def to_qdrant(self) -> models.Filter | None:
         conditions: list[models.Condition] = []
         for key, values in (
@@ -168,7 +178,12 @@ class QdrantStore:
         return sorted(rows, key=lambda r: (-r[1], r[0]))
 
     def hybrid_search(
-        self, query: str, flt: SearchFilter, limit: int, prefetch_limit: int
+        self,
+        query: str,
+        flt: SearchFilter,
+        limit: int,
+        prefetch_limit: int,
+        boost: SearchFilter | None = None,
     ) -> list[SearchHit]:
         """Dense + BM25, fused with Reciprocal Rank Fusion in our code (ADR-028).
 
@@ -178,17 +193,19 @@ class QdrantStore:
         """
         qfilter = flt.to_qdrant()
         sparse = self.sparse.embed_query(query)
-        dense_hits = self._ranked(
-            self.dense.embed_query(query), DENSE, qfilter, prefetch_limit, exact=True
-        )
-        sparse_hits = self._ranked(
-            models.SparseVector(indices=sparse.indices, values=sparse.values),
-            SPARSE,
-            qfilter,
-            prefetch_limit,
-            exact=False,  # sparse search is exact by construction
-        )
-        return reciprocal_rank_fusion([dense_hits, sparse_hits], limit)
+        dense_vec = self.dense.embed_query(query)
+        sparse_vec = models.SparseVector(indices=sparse.indices, values=sparse.values)
+        dense_hits = self._ranked(dense_vec, DENSE, qfilter, prefetch_limit, exact=True)
+        # sparse search is exact by construction
+        sparse_hits = self._ranked(sparse_vec, SPARSE, qfilter, prefetch_limit, exact=False)
+        lists = [dense_hits, sparse_hits]
+        if boost is not None:
+            # Same two searches restricted to the hinted period/form: matching chunks appear in
+            # more lists and rise in the fused ranking; nothing else is excluded (ADR-029).
+            boosted = flt.merged(boost).to_qdrant()
+            lists.append(self._ranked(dense_vec, DENSE, boosted, prefetch_limit, exact=True))
+            lists.append(self._ranked(sparse_vec, SPARSE, boosted, prefetch_limit, exact=False))
+        return reciprocal_rank_fusion(lists, limit)
 
 
 RRF_K = 60  # standard constant from Cormack et al. (2009); dampens the weight of top ranks

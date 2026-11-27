@@ -52,7 +52,12 @@ class Settings(BaseSettings):
     sparse_model: str = "Qdrant/bm25"
 
     # Retrieval
-    retrieval_top_k: int = Field(default=8, ge=1, le=50)
+    retrieval_top_k: int = Field(default=16, ge=1, le=50)  # chosen from the k sweep, ADR-028
+    # Comparisons: "split" gives each company ceil(k/n) chunks, "each" gives every company k.
+    retrieval_multi_ticker: Literal["split", "each"] = "each"  # ADR-029
+    # Soft period boost: an extra ranked list restricted to the fiscal year / form the question
+    # mentions, fused with RRF. Nothing is filtered out (ADR-029).
+    retrieval_period_boost: bool = True
     retrieval_prefetch_k: int = Field(default=40, ge=1, le=200)
 
     @field_validator("sec_user_agent")

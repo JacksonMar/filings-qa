@@ -42,3 +42,23 @@ def test_explicit_top_k_overrides_default():
     hits = Retriever(backend, top_k=8).retrieve("q", SearchFilter(), top_k=3)
 
     assert len(hits) == 3
+
+
+def test_each_mode_gives_every_company_full_k():
+    backend = _backend()
+
+    hits = Retriever(backend, top_k=3, multi_ticker="each").retrieve(
+        "q", SearchFilter(tickers=("MSFT", "AAPL"))
+    )
+
+    assert [c[2] for c in backend.calls] == [3, 3]
+    assert len(hits) == 6
+
+
+def test_boost_is_passed_to_every_search():
+    backend = _backend()
+    boost = SearchFilter(fiscal_years=(2025,), forms=("10-K",))
+
+    Retriever(backend, top_k=4).retrieve("q", SearchFilter(tickers=("MSFT", "AAPL")), boost=boost)
+
+    assert backend.boosts == [boost, boost]
