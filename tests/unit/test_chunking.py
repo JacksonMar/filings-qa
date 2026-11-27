@@ -143,3 +143,44 @@ def test_chunking_is_deterministic(meta):
 
 def test_empty_section_produces_no_chunks(meta):
     assert chunk_sections([Section("item_1b", "Unresolved Staff Comments", [])], meta, CFG) == []
+
+
+def test_table_caption_keeps_statement_title_and_units(meta):
+    section = Section("item_8", "FS", [
+        Block("text", "The Company's results are below. " * 10),  # long: not part of the caption
+        Block("text", "CONSOLIDATED BALANCE SHEETS"),
+        Block("text", "(In millions)"),
+        Block("table", "Total assets | $206,803 | $111,601"),
+    ])  # fmt: skip
+
+    table = next(c for c in chunk_sections([section], meta, CFG) if c.content_type == "table")
+
+    assert (
+        table.text
+        == "CONSOLIDATED BALANCE SHEETS\n(In millions)\nTotal assets | $206,803 | $111,601"
+    )
+
+
+def test_caption_block_count_is_configurable(meta):
+    section = Section(
+        "item_8",
+        "FS",
+        [Block("text", "TITLE"), Block("text", "(In millions)"), Block("table", "a | 1")],
+    )
+    one = ChunkingConfig(max_caption_blocks=1)
+
+    table = next(c for c in chunk_sections([section], meta, one) if c.content_type == "table")
+
+    assert table.text == "(In millions)\na | 1"
+
+
+def test_caption_stops_at_previous_table(meta):
+    section = Section(
+        "item_8",
+        "FS",
+        [Block("table", "x | 1"), Block("text", "(In millions)"), Block("table", "y | 2")],
+    )
+
+    tables = [c.text for c in chunk_sections([section], meta, CFG) if c.content_type == "table"]
+
+    assert tables == ["x | 1", "(In millions)\ny | 2"]

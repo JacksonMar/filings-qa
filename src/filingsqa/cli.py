@@ -63,14 +63,19 @@ def ingest(
     raw_dir: Path = RAW_DIR,
     out: Path = CHUNKS_PATH,
     download: Annotated[bool, typer.Option(help="Download missing raw files")] = True,
+    caption_blocks: Annotated[
+        int, typer.Option(help="Text blocks above a table used as caption")
+    ] = 2,
 ) -> None:
     """Download pinned filings + XBRL companyfacts, then parse and chunk into JSONL."""
+    from filingsqa.ingest.chunking import ChunkingConfig
+
     m = Manifest.load(manifest)
     if download:
         with _client() as client:
             download_filings(m, raw_dir, client)
             download_companyfacts(sorted({f.ticker for f in m.filings}), FACTS_DIR, client)
-    reports = build_chunks(m, raw_dir, out)
+    reports = build_chunks(m, raw_dir, out, ChunkingConfig(max_caption_blocks=caption_blocks))
     for r in reports:
         flag = " WARN" if r.warnings else ""
         typer.echo(f"{r.ticker:5} {r.form:5} {r.period:12} {r.n_chunks:5} chunks{flag}")
