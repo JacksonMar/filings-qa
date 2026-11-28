@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     llm_effort: Effort = "low"
     llm_max_tokens: int = Field(default=4096, ge=256)
     anthropic_api_key: SecretStr | None = None
+    # Explicit, so a host-level ANTHROPIC_BASE_URL (e.g. set by a dev tool) cannot silently
+    # redirect the bot's traffic. Read from ANTHROPIC_API_BASE_URL only.
+    anthropic_api_base_url: str = "https://api.anthropic.com"
 
     # Judge LLM (evaluation only)
     judge_provider: LLMProvider = "anthropic"
@@ -49,7 +52,12 @@ class Settings(BaseSettings):
     sparse_model: str = "Qdrant/bm25"
 
     # Retrieval
-    retrieval_top_k: int = Field(default=8, ge=1, le=50)
+    retrieval_top_k: int = Field(default=16, ge=1, le=50)  # chosen from the k sweep, ADR-028
+    # Comparisons: "split" gives each company ceil(k/n) chunks, "each" gives every company k.
+    retrieval_multi_ticker: Literal["split", "each"] = "each"  # ADR-029
+    # Soft period boost: an extra ranked list restricted to the fiscal year / form the question
+    # mentions, fused with RRF. Nothing is filtered out (ADR-029).
+    retrieval_period_boost: bool = True
     retrieval_prefetch_k: int = Field(default=40, ge=1, le=200)
 
     @field_validator("sec_user_agent")

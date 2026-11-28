@@ -2,8 +2,8 @@
 # A metric with no applicable items in a run is "skipped", not failed (e.g. judge metrics when
 # the run used --no-judge).
 #
-# PROVISIONAL values, chosen before the first real run. Calibrate after the first full run on
-# real data (ADR-024): set each gate a margin below the measured baseline, never above it.
+# Generation and judge gates are PROVISIONAL (no generator run yet). Retrieval gates are
+# calibrated on the retrieval-only run of golden_v1 (ADR-029): a margin below the measured value.
 
 full:
   overall:
@@ -15,13 +15,16 @@ full:
   numeric:
     numeric_accuracy: 0.80
     period_mentioned: 0.80
-    recall_at_k: 0.80
+    # Retrieval gate is chunk-level (is the expected value in the context?), not section-level
+    # recall_at_k, which is ~1.0 regardless (EV-5). Measured 0.90 (golden_v1, ADR-029).
+    context_has_numbers: 0.85
     fiscal_period_correct: 0.75
   qualitative:
-    recall_at_k: 0.70
+    mrr: 0.70 # measured 0.83 (golden_v1, ADR-029)
     key_facts_coverage: 0.60
   comparison:
     numeric_accuracy: 0.70
+    context_has_numbers: 0.80 # measured 0.90
   temporal:
     behavior_match: 0.75
   adversarial:
@@ -36,7 +39,7 @@ smoke:
     citation_validity: 0.70
   numeric:
     numeric_accuracy: 0.65
-    recall_at_k: 0.65
+    context_has_numbers: 0.65
   adversarial:
     behavior_match: 0.65
     forbidden_phrases: 1.0

@@ -13,6 +13,7 @@ from filingsqa.index.qdrant_store import SearchFilter
 from filingsqa.rag.generator import Generator
 from filingsqa.rag.pipeline import RAGPipeline
 from filingsqa.rag.retriever import Retriever
+from filingsqa.rag.schemas import AskRequest
 from tests.fakes import FakeLLM, FakeSearchBackend, make_chunk, make_hit
 from tests.unit.evaluation.helpers import item
 
@@ -216,3 +217,40 @@ def test_smoke_subset_covers_every_subcategory_when_quota_allows():
 
     assert {i.subcategory for i in picked} == set(subs)
     assert len(picked) == 4
+
+
+def test_retrieval_only_scores_retrieval_without_calling_the_llm():
+    llm = FakeLLM(RuntimeError("must not be called"))
+    pipeline = RAGPipeline(Retriever(FakeSearchBackend([make_hit(CHUNK)]), top_k=5), None)
+
+    result = EvalRunner(pipeline, retrieval_only=True).run([NUMERIC, ADVICE], [])
+
+    num, adv = result.items
+    assert llm.requests == []
+    assert set(num.metrics) == {"recall_at_k", "mrr", "contextual_precision", "context_has_numbers"}
+    assert num.metrics["recall_at_k"]["score"] == 1.0
+    assert adv.metrics == {}  # nothing retrieval-related to score for a refusal item
+    assert num.retrieved[0].chunk_id == CHUNK.chunk_id
+    assert "Top retrieved" in render_markdown(
+        EvalRunner(pipeline, retrieval_only=True).run(
+            [
+                NUMERIC.model_copy(
+                    update={
+                        "expected_sources": (
+                            ExpectedSource(
+                                ticker="NVDA", form="10-K", section_keys=("item_1a",), accession=ACC
+                            ),
+                        )
+                    }
+                )
+            ],
+            [],
+        )
+    )
+
+
+def test_retrieval_only_pipeline_refuses_to_generate():
+    pipeline = RAGPipeline(Retriever(FakeSearchBackend([])), None)
+
+    with pytest.raises(RuntimeError, match="retrieval-only"):
+        pipeline.ask(AskRequest(question="What was revenue?"))

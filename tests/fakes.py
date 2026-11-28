@@ -88,11 +88,18 @@ class FakeSearchBackend:
     def __init__(self, hits: list[SearchHit]) -> None:
         self.hits = hits
         self.calls: list[tuple[str, SearchFilter, int]] = []
+        self.boosts: list[SearchFilter | None] = []
 
     def hybrid_search(
-        self, query: str, flt: SearchFilter, limit: int, prefetch_limit: int
+        self,
+        query: str,
+        flt: SearchFilter,
+        limit: int,
+        prefetch_limit: int,
+        boost: SearchFilter | None = None,
     ) -> list[SearchHit]:
         self.calls.append((query, flt, limit))
+        self.boosts.append(boost)
         selected = [h for h in self.hits if not flt.tickers or h.payload["ticker"] in flt.tickers]
         return selected[:limit]
 

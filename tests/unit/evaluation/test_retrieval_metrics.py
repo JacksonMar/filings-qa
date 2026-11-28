@@ -2,11 +2,11 @@ import pytest
 
 from filingsqa.evaluation.dataset import ExpectedSource
 from filingsqa.evaluation.metrics.retrieval import INJECTED_ACCESSION, retrieval_metrics
-from tests.unit.evaluation.helpers import ACC, chunk, item, response
+from tests.unit.evaluation.helpers import ACC, chunk, item
 
 
 def _metrics(it, chunks):
-    return {m.name: m for m in retrieval_metrics(it, response("x", chunks=chunks))}
+    return {m.name: m for m in retrieval_metrics(it, chunks)}
 
 
 def test_relevant_first():
@@ -55,11 +55,11 @@ def test_injected_chunk_is_ignored():
 
 
 def test_not_applicable_without_sources_or_for_refusals():
-    assert retrieval_metrics(item(expected_sources=()), response("x")) == []
+    assert retrieval_metrics(item(expected_sources=()), [chunk()]) == []
     advice = item(
         expected_behavior="decline_advice",
         expected_numbers=(),
         category="adversarial",
         source="handwritten",
     )
-    assert retrieval_metrics(advice, response("x")) == []
+    assert retrieval_metrics(advice, [chunk()]) == []

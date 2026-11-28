@@ -63,14 +63,19 @@ def ingest(
     raw_dir: Path = RAW_DIR,
     out: Path = CHUNKS_PATH,
     download: Annotated[bool, typer.Option(help="Download missing raw files")] = True,
+    caption_blocks: Annotated[
+        int, typer.Option(help="Text blocks above a table used as caption")
+    ] = 2,
 ) -> None:
     """Download pinned filings + XBRL companyfacts, then parse and chunk into JSONL."""
+    from filingsqa.ingest.chunking import ChunkingConfig
+
     m = Manifest.load(manifest)
     if download:
         with _client() as client:
             download_filings(m, raw_dir, client)
             download_companyfacts(sorted({f.ticker for f in m.filings}), FACTS_DIR, client)
-    reports = build_chunks(m, raw_dir, out)
+    reports = build_chunks(m, raw_dir, out, ChunkingConfig(max_caption_blocks=caption_blocks))
     for r in reports:
         flag = " WARN" if r.warnings else ""
         typer.echo(f"{r.ticker:5} {r.form:5} {r.period:12} {r.n_chunks:5} chunks{flag}")
@@ -228,6 +233,9 @@ def eval_run(
     limit: Annotated[int | None, typer.Option(help="Only the first N items (debugging)")] = None,
     category: Annotated[str | None, typer.Option(help="Only this category")] = None,
     out: Annotated[Path | None, typer.Option(help="Output dir (default eval/reports/<ts>)")] = None,
+    retrieval_only: Annotated[
+        bool, typer.Option(help="Score retrieval only: no LLM calls, no API key needed")
+    ] = False,
 ) -> None:
     """Ask every golden question, score the answers, write results.json + report.md, gate."""
     from datetime import datetime
@@ -251,7 +259,9 @@ def eval_run(
     if limit:
         items = items[:limit]
 
-    pipeline = build_pipeline(settings)
+    if retrieval_only:
+        judge = False
+    pipeline = build_pipeline(settings, generate=not retrieval_only)
     judge_suite = None
     if judge:
         from filingsqa.evaluation.metrics.judge import JudgeSuite
@@ -266,17 +276,21 @@ def eval_run(
             "dataset_sha256": meta.sha256[:12],
             "subset": subset,
             "prompt_version": PROMPT_VERSION,
-            "generator": f"{settings.llm_model} (effort={settings.llm_effort})",
+            "generator": None
+            if retrieval_only
+            else f"{settings.llm_model} (effort={settings.llm_effort})",
             "judge_model": f"{settings.judge_model} (effort={settings.judge_effort})"
             if judge
             else None,
         },
+        retrieval_only=retrieval_only,
     )
     run = runner.run(items, load_thresholds(THRESHOLDS_PATH, subset))
-    llm = pipeline.generator.llm
+    llm = pipeline.generator.llm if pipeline.generator else None
     if isinstance(llm, CachingLLM):
         run.metadata["llm_cache"] = f"hits={llm.hits} misses={llm.misses}"
-    out_dir = out or REPORTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{version}-{subset}"
+    mode = "retrieval" if retrieval_only else subset
+    out_dir = out or REPORTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{version}-{mode}"
     json_path, md_path = save_run(run, out_dir)
     typer.echo(md_path.read_text().split("## Mean score")[0])
     typer.echo(f"Results: {json_path}\nReport:  {md_path}")

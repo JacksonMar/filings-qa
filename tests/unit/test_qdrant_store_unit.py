@@ -30,3 +30,35 @@ def test_payload_has_everything_needed_for_citations_and_filters():
                 "section_key", "section_title", "source_url", "accession"):  # fmt: skip
         assert key in payload
     assert payload["period_label"] == "FY2025"
+
+
+def _rows(*ids):
+    return [(cid, 1.0, {"chunk_id": cid}) for cid in ids]
+
+
+def test_rrf_rewards_agreement_between_retrievers():
+    from filingsqa.index.qdrant_store import reciprocal_rank_fusion
+
+    hits = reciprocal_rank_fusion([_rows("a", "b", "c"), _rows("c", "d", "a")], limit=4)
+
+    assert [h.chunk_id for h in hits][:2] == ["a", "c"]  # both appear in both lists
+    assert hits[0].score == 1 / 61 + 1 / 63
+
+
+def test_rrf_ties_are_broken_deterministically():
+    """Regression (BUG-5): equal fused scores used to come back in a different order per call."""
+    from filingsqa.index.qdrant_store import reciprocal_rank_fusion
+
+    # "x" and "y" are each rank 1 in one list only: identical fused score
+    first = reciprocal_rank_fusion([_rows("x", "p"), _rows("y", "q")], limit=4)
+    second = reciprocal_rank_fusion([_rows("y", "q"), _rows("x", "p")], limit=4)
+
+    assert [h.chunk_id for h in first] == [h.chunk_id for h in second] == ["x", "y", "p", "q"]
+
+
+def test_merged_filter_keeps_own_values_and_fills_gaps():
+    own = SearchFilter(tickers=("AAPL",), forms=("10-Q",))
+
+    merged = own.merged(SearchFilter(fiscal_years=(2026,), forms=("10-K",)))
+
+    assert merged == SearchFilter(tickers=("AAPL",), fiscal_years=(2026,), forms=("10-Q",))

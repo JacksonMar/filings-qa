@@ -61,6 +61,16 @@ class SearchFilter:
     forms: tuple[str, ...] = ()
     sections: tuple[str, ...] = ()
 
+    def merged(self, other: "SearchFilter") -> "SearchFilter":
+        """Field-wise: keep our value, or take the other's where ours is empty."""
+        return SearchFilter(
+            tickers=self.tickers or other.tickers,
+            fiscal_years=self.fiscal_years or other.fiscal_years,
+            fiscal_periods=self.fiscal_periods or other.fiscal_periods,
+            forms=self.forms or other.forms,
+            sections=self.sections or other.sections,
+        )
+
     def to_qdrant(self) -> models.Filter | None:
         conditions: list[models.Condition] = []
         for key, values in (
@@ -142,33 +152,76 @@ class QdrantStore:
             count += len(points)
         return count
 
-    def hybrid_search(
-        self, query: str, flt: SearchFilter, limit: int, prefetch_limit: int
-    ) -> list[SearchHit]:
-        qfilter = flt.to_qdrant()
-        sparse = self.sparse.embed_query(query)
+    def _ranked(
+        self,
+        query: list[float] | models.SparseVector,
+        using: str,
+        flt: models.Filter | None,
+        limit: int,
+        exact: bool,
+    ) -> list[tuple[str, float, dict[str, Any]]]:
+        """One retriever's ranked list, ties broken by chunk_id so the order is reproducible."""
         result = self.client.query_points(
             self.collection,
-            prefetch=[
-                models.Prefetch(
-                    query=self.dense.embed_query(query),
-                    using=DENSE,
-                    limit=prefetch_limit,
-                    filter=qfilter,
-                ),
-                models.Prefetch(
-                    query=models.SparseVector(indices=sparse.indices, values=sparse.values),
-                    using=SPARSE,
-                    limit=prefetch_limit,
-                    filter=qfilter,
-                ),
-            ],
-            query=models.FusionQuery(fusion=models.Fusion.RRF),
+            query=query,
+            using=using,
+            query_filter=flt,
             limit=limit,
             with_payload=True,
+            search_params=models.SearchParams(exact=exact),
         )
-        return [
-            SearchHit(chunk_id=str(p.payload["chunk_id"]), score=p.score, payload=dict(p.payload))
+        rows = [
+            (str(p.payload["chunk_id"]), float(p.score), dict(p.payload))
             for p in result.points
             if p.payload is not None
         ]
+        return sorted(rows, key=lambda r: (-r[1], r[0]))
+
+    def hybrid_search(
+        self,
+        query: str,
+        flt: SearchFilter,
+        limit: int,
+        prefetch_limit: int,
+        boost: SearchFilter | None = None,
+    ) -> list[SearchHit]:
+        """Dense + BM25, fused with Reciprocal Rank Fusion in our code (ADR-028).
+
+        Qdrant's built-in fusion returned many equal scores and broke the ties differently
+        from call to call, so identical questions got different contexts (BUG-5). Fusing here
+        makes tie-breaking explicit: fused score, then best single rank, then chunk_id.
+        """
+        qfilter = flt.to_qdrant()
+        sparse = self.sparse.embed_query(query)
+        dense_vec = self.dense.embed_query(query)
+        sparse_vec = models.SparseVector(indices=sparse.indices, values=sparse.values)
+        dense_hits = self._ranked(dense_vec, DENSE, qfilter, prefetch_limit, exact=True)
+        # sparse search is exact by construction
+        sparse_hits = self._ranked(sparse_vec, SPARSE, qfilter, prefetch_limit, exact=False)
+        lists = [dense_hits, sparse_hits]
+        if boost is not None:
+            # Same two searches restricted to the hinted period/form: matching chunks appear in
+            # more lists and rise in the fused ranking; nothing else is excluded (ADR-029).
+            boosted = flt.merged(boost).to_qdrant()
+            lists.append(self._ranked(dense_vec, DENSE, boosted, prefetch_limit, exact=True))
+            lists.append(self._ranked(sparse_vec, SPARSE, boosted, prefetch_limit, exact=False))
+        return reciprocal_rank_fusion(lists, limit)
+
+
+RRF_K = 60  # standard constant from Cormack et al. (2009); dampens the weight of top ranks
+
+
+def reciprocal_rank_fusion(
+    ranked_lists: list[list[tuple[str, float, dict[str, Any]]]], limit: int, k: int = RRF_K
+) -> list[SearchHit]:
+    """score(d) = sum over lists of 1 / (k + rank_in_list(d)); deterministic ordering."""
+    fused: dict[str, float] = {}
+    best_rank: dict[str, int] = {}
+    payloads: dict[str, dict[str, Any]] = {}
+    for ranked in ranked_lists:
+        for rank, (chunk_id, _score, payload) in enumerate(ranked, start=1):
+            fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (k + rank)
+            best_rank[chunk_id] = min(best_rank.get(chunk_id, rank), rank)
+            payloads[chunk_id] = payload
+    order = sorted(fused, key=lambda cid: (-fused[cid], best_rank[cid], cid))
+    return [SearchHit(cid, fused[cid], payloads[cid]) for cid in order[:limit]]

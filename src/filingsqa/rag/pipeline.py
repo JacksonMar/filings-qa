@@ -7,7 +7,7 @@ from filingsqa.index.qdrant_store import SearchFilter, SearchHit
 from filingsqa.llm.base import LLMRefusalError
 from filingsqa.rag.generator import Generation, Generator
 from filingsqa.rag.prompts import PROMPT_VERSION
-from filingsqa.rag.query_analysis import detect_tickers
+from filingsqa.rag.query_analysis import detect_period_hints, detect_tickers
 from filingsqa.rag.retriever import Retriever
 from filingsqa.rag.schemas import (
     AnswerMeta,
@@ -25,7 +25,7 @@ NO_CONTEXT_ANSWER = (
 MODEL_REFUSAL_ANSWER = "I can't help with this request."
 
 
-def _retrieved(hits: list[SearchHit]) -> list[RetrievedChunk]:
+def to_retrieved_chunks(hits: list[SearchHit]) -> list[RetrievedChunk]:
     return [
         RetrievedChunk(
             doc_id=i,
@@ -46,9 +46,13 @@ def _retrieved(hits: list[SearchHit]) -> list[RetrievedChunk]:
 
 
 class RAGPipeline:
-    def __init__(self, retriever: Retriever, generator: Generator) -> None:
+    def __init__(
+        self, retriever: Retriever, generator: Generator | None, period_boost: bool = False
+    ) -> None:
+        # generator=None: retrieval-only pipeline (e.g. evaluating retrieval without an LLM)
         self.retriever = retriever
         self.generator = generator
+        self.period_boost = period_boost
 
     def build_filter(self, request: AskRequest) -> SearchFilter:
         # Explicit tickers are kept even if unknown: filtering on an unknown ticker returns no
@@ -64,11 +68,26 @@ class RAGPipeline:
             fiscal_periods=(request.fiscal_period,) if request.fiscal_period else (),
         )
 
-    def ask(self, request: AskRequest) -> AskResponse:
-        started = time.perf_counter()
+    def build_boost(self, request: AskRequest) -> SearchFilter | None:
+        """Soft period hints from the question (ADR-029); explicit filters make them moot."""
+        if not self.period_boost or request.fiscal_year or request.fiscal_period:
+            return None
+        hints = detect_period_hints(request.question)
+        if hints.empty:
+            return None
+        return SearchFilter(fiscal_years=hints.fiscal_years, forms=hints.forms)
+
+    def retrieve(self, request: AskRequest) -> tuple[SearchFilter, list[SearchHit]]:
         flt = self.build_filter(request)
-        hits = self.retriever.retrieve(request.question, flt, request.top_k)
-        chunks = _retrieved(hits)
+        boost = self.build_boost(request)
+        return flt, self.retriever.retrieve(request.question, flt, request.top_k, boost)
+
+    def ask(self, request: AskRequest) -> AskResponse:
+        if self.generator is None:
+            raise RuntimeError("retrieval-only pipeline: no generator configured")
+        started = time.perf_counter()
+        flt, hits = self.retrieve(request)
+        chunks = to_retrieved_chunks(hits)
         meta = AnswerMeta(prompt_version=PROMPT_VERSION)
 
         if not hits:

@@ -67,7 +67,11 @@ def render_markdown(run: RunResult, max_failures: int = 50) -> str:
     failures = [r for r in run.items if r.failed_metrics or r.errors]
     lines += ["", f"## Failures ({len(failures)} of {len(run.items)} items)", ""]
     for r in failures[:max_failures]:
-        got = r.response.answer_type if r.response else "error"
+        got = (
+            r.response.answer_type
+            if r.response
+            else ("retrieval only" if r.retrieved is not None else "error")
+        )
         answer = (r.response.answer if r.response else "").replace("\n", " ")[:300]
         lines += [
             f"### `{r.item_id}` ({r.category}/{r.subcategory}, {r.difficulty})",
@@ -76,6 +80,11 @@ def render_markdown(run: RunResult, max_failures: int = 50) -> str:
             f"- **Failed:** {', '.join(r.failed_metrics) or '-'}",
             f"- **Answer:** {answer}",
         ]
+        if r.retrieved is not None:
+            top = ", ".join(
+                f"{c.ticker} {c.form} {c.period_label} {c.section_key}" for c in r.retrieved[:3]
+            )
+            lines.append(f"- **Top retrieved:** {top or 'nothing'}")
         lines += [f"- **Error:** {e}" for e in r.errors]
         lines.append("")
     if len(failures) > max_failures:

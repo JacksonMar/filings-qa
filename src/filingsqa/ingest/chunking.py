@@ -6,8 +6,9 @@ Rules:
   sentence boundaries. Consecutive text chunks overlap by up to `overlap_words` (whole trailing
   paragraphs, so overlap never cuts a sentence).
 - Tables: a table is its own chunk, never mixed with prose. The short paragraph right before it
-  (typically the caption with units, e.g. "(In millions)") is repeated in the table chunk, because
-  a number without its unit is useless. Big tables are split by rows, repeating the first row.
+  (typically the units line, e.g. "(In millions)") is repeated in the table chunk as its caption,
+  because a number without its unit is useless. A two-line caption was measured and rejected
+  (ADR-030). Big tables are split by rows, repeating the first row.
 - Every chunk carries a `context` header (company, form, fiscal period, section) used for
   embedding, so a chunk is self-describing even out of context.
 """
@@ -28,6 +29,9 @@ class ChunkingConfig:
     overlap_words: int = 60
     max_table_words: int = 800
     max_caption_words: int = 40
+    # How many short text blocks right above a table form its caption. 2 was tried to keep the
+    # statement title with the units line and made retrieval worse (ADR-030), so 1 it is.
+    max_caption_blocks: int = 1
 
 
 def word_count(text: str) -> int:
@@ -137,24 +141,31 @@ class _SectionChunker:
         self._words += n
         self._has_new_content = True
 
+    def _caption(self, preceding: list[Block]) -> str:
+        """Up to `max_caption_blocks` short text blocks directly above a table (title, units)."""
+        lines: list[str] = []
+        for block in reversed(preceding):
+            if (
+                len(lines) >= self.config.max_caption_blocks
+                or block.kind != "text"
+                or word_count(block.text) > self.config.max_caption_words
+            ):
+                break
+            lines.insert(0, block.text)
+        return "".join(line + "\n" for line in lines)
+
     def run(self) -> list[Chunk]:
-        previous: Block | None = None
+        seen: list[Block] = []
         for block in self.section.blocks:
             if block.kind == "table":
                 self._flush_text(keep_overlap=False)
-                caption = ""
-                if (
-                    previous is not None
-                    and previous.kind == "text"
-                    and word_count(previous.text) <= self.config.max_caption_words
-                ):
-                    caption = previous.text + "\n"
+                caption = self._caption(seen)
                 for piece in split_table(block.text, self.config.max_table_words):
                     self._emit(caption + piece, "table")
             else:
                 for piece in split_long_text(block.text, self.config.max_words):
                     self._add_paragraph(piece)
-            previous = block
+            seen.append(block)
         self._flush_text(keep_overlap=False)
         return self.chunks
 

@@ -8,9 +8,17 @@ from filingsqa.llm.base import LLMError, LLMRefusalError, LLMRequest, LLMRespons
 
 
 class AnthropicLLM:
-    def __init__(self, model: str, effort: str, api_key: str | None = None) -> None:
-        # api_key=None lets the SDK resolve credentials from the environment.
-        self._client = anthropic.Anthropic(api_key=api_key)
+    def __init__(
+        self,
+        model: str,
+        effort: str,
+        api_key: str | None = None,
+        base_url: str = "https://api.anthropic.com",
+    ) -> None:
+        # api_key=None lets the SDK resolve credentials from the environment. base_url is always
+        # passed explicitly: the SDK would otherwise honour any ANTHROPIC_BASE_URL in the
+        # environment, which on a shared dev machine may point somewhere else.
+        self._client = anthropic.Anthropic(api_key=api_key, base_url=base_url)
         self._model = model
         self._effort = effort
 

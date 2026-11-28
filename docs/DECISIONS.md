@@ -352,3 +352,65 @@ filings use edgartools boundaries; the differential test agrees on the other 12.
 **Alternatives.** edgartools for everything (simplest, but loses our tested table handling and the
 oracle relationship); our parser for everything (needs a cross-reference/TOC-link resolver: weeks,
 not evenings). Cost: ingestion takes ~70 s instead of ~14 s for 15 filings.
+
+## ADR-028: Deterministic hybrid fusion in our code; retrieval-only eval (amends ADR-014)
+**Context.** The first retrieval-only eval on golden_v1 was not reproducible: identical runs
+returned different top-8 contexts for half of the items (BUG-5), because Qdrant's built-in RRF
+produced many equal scores and broke ties arbitrarily. An eval whose system under test is
+non-deterministic in retrieval cannot attribute a score change to a code change.
+**Decision.** Run the dense and the BM25 search as two separate Qdrant queries and fuse them with
+Reciprocal Rank Fusion in Python: `score = sum 1/(60 + rank)`, ties broken by best single rank,
+then chunk_id. Dense search uses `exact=True` (4k vectors: no measurable cost; removes HNSW
+approximation). Added `--retrieval-only` to the eval runner: filters + hybrid search are scored
+without creating an LLM client, so retrieval can be measured (and tuned) for free.
+**Finding on metrics.** Section-level `recall_at_k` is near 1.0 and says little (EV-5); for
+numeric items the chunk-level `context_has_numbers` is the retrieval metric that matters.
+**Measured (golden_v1, retrieval only, after the fix):** context_has_numbers by top_k:
+k=8: 0.61 overall / 0.69 numeric / 0.30 comparison; k=16: 0.79 / 0.88 / 0.45;
+k=20: 0.82 / 0.92 / 0.47; k=30: 0.88 / 0.96 / 0.58. contextual_precision falls from 0.71 (k=8)
+to 0.59 (k=30). Choosing k is a cost/recall trade-off, decided separately.
+**Alternatives.** Keep Qdrant fusion and only sort by (score, id) client-side (ties beyond the
+returned limit stay non-deterministic); DBSF fusion (score-based, sensitive to score scales).
+
+## ADR-029: top_k=16, per-company quota for comparisons, soft period boost
+**Context.** Retrieval-only eval on golden_v1 (ADR-028): at k=8 the expected number reached the
+context for 69% of numeric items and only 30% of comparisons. Diagnosis: the chunks holding the
+numbers exist but rank 9-50, and in a two-company question each company got only k/2 slots.
+**Decision.** (1) `top_k=16` (k sweep: 8/12/16/20/30 -> numeric 0.69/0.82/0.88/0.92/0.96;
+16 doubles the prompt instead of tripling it). (2) Comparisons give **each** company k chunks
+(`retrieval_multi_ticker=each`), so the context grows only for multi-company questions.
+(3) **Soft period boost**: fiscal years ("fiscal year 2026", "FY25") and the form implied by the
+wording ("quarter" -> 10-Q, "fiscal year"/"annual" -> 10-K) become a *boost*, not a filter: the
+dense and BM25 searches are repeated restricted to the hinted year/form and all four ranked lists
+are fused with RRF. Matching chunks rise; others (e.g. prior-year comparatives in another
+filing) remain retrievable. Plain calendar years ("in 2026") give no hint on purpose.
+**Measured at k=16 (context_has_numbers all / numeric / comparison; mrr; contextual precision):**
+split, no boost 0.79 / 0.88 / 0.45; 0.80; 0.65 -> split + boost 0.85 / 0.90 / 0.68; 0.91; 0.80
+-> each, no boost 0.81 / 0.88 / 0.58; 0.80; 0.64 -> **each + boost 0.90 / 0.90 / 0.90; 0.91;
+0.80**. Per item vs. baseline: context_has_numbers better on 22, worse on 0; mrr better on 42,
+worse on 0. Average context 17.8 chunks (comparisons 32).
+**Alternatives.** Hard fiscal-year filter (hides comparatives, ADR-015); larger k only (k=30
+reaches 0.58 on comparisons at ~2x the prompt); LLM query rewriting (cost, new failure mode).
+**Remaining misses (16):** mostly statement tables whose chunk caption is only the units line
+("(In millions)") while the statement title ("CONSOLIDATED BALANCE SHEETS") sits one block
+higher, plus vocabulary gaps ("operating income" vs "Income from operations"). Next experiment:
+a two-line table caption at chunking time.
+
+## ADR-030: Two-line table captions — tried and rejected
+**Context.** After ADR-029, 16 golden items still missed the expected number in the context;
+several were statement tables captioned only with the units line ("(In millions)") while the
+statement title ("Consolidated Balance Sheets") sat one block higher.
+**Experiment.** Caption = up to two short (<= 40 words) text blocks directly above a table
+(`ChunkingConfig.max_caption_blocks=2`). Same chunk IDs (the dataset stays valid); 707 of 1467
+table chunks changed. Indexed into a separate collection and compared with the retrieval-only
+eval on golden_v1 against the current index.
+**Result: worse.** context_has_numbers 0.90 -> 0.84 overall, numeric 0.90 -> 0.86, comparison
+0.90 -> 0.77; per item: better 0, worse 11; none of the 16 targeted misses fixed.
+**Why.** The titles were captured as intended (balance sheets now start with "Consolidated
+Balance Sheets"), but a long statement chunk is dominated by its rows, so the title did not lift
+it. Meanwhile the "short block above a table" rule also captured noise: page headers
+("JPMorgan Chase & Co.", 21 chunks), "Item 1", "(Continued)", and cross-reference sentences
+("Refer to Item 1A. Risk Factors ..."), which pushed good chunks down.
+**Decision.** Keep one caption block. The parameter stays for future experiments. A better
+approach would need a real title detector (heading style or all-caps statement names) or
+smaller statement chunks; not pursued now.
