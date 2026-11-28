@@ -414,3 +414,17 @@ it. Meanwhile the "short block above a table" rule also captured noise: page hea
 **Decision.** Keep one caption block. The parameter stays for future experiments. A better
 approach would need a real title detector (heading style or all-caps statement names) or
 smaller statement chunks; not pursued now.
+
+## ADR-031: Retrieval gate in CI without a secret; cached snapshot index (amends ADR-026)
+**Context.** Until the `ANTHROPIC_API_KEY` secret exists, `eval-smoke` skipped entirely, so PRs had
+no quality gate on the bot at all. Retrieval can be evaluated without an LLM (ADR-028).
+**Decision.** `eval-smoke` always runs the retrieval-only smoke (`--subset smoke --retrieval-only`)
+when the dataset and snapshot are committed, and the generation smoke only when the secret
+exists. Smoke retrieval thresholds: overall `mrr` 0.70, numeric and comparison
+`context_has_numbers` 0.65. On the snapshot the measured values are 1.00 (smaller, easier corpus),
+so this is a regression gate, not a quality measurement. Verified both ways: current settings
+exit 0; a deliberately broken retrieval (top_k=1, no boost, shared quota) exits 1 (numeric 0.17,
+comparison 0.00). Qdrant runs via `docker run` with storage in a cached directory, so the ~8 min
+indexing happens only when the snapshot, `uv.lock`, the indexing code or Qdrant change.
+**Alternatives.** Keep skipping until the secret exists (no gate at all); index on every run
+(~8 min of CI per PR); commit precomputed vectors (~3 MB of floats in git, model-version coupled).

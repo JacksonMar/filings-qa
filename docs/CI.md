@@ -5,15 +5,28 @@
 | `ci.yml` | every PR, push to `main` | `lint-and-test` (ruff, actionlint, mypy, unit tests, hand-written dataset schema), `integration` (real Qdrant, fake embedders), `changes` (path filter), `eval-smoke` | smoke: ~20 Haiku calls when relevant paths change |
 | `eval-full.yml` | manual (nightly schedule off until data is committed) | ingest pinned filings → dataset QA → full eval with LLM judge → report artifact | full dataset × (Haiku + Sonnet judge) |
 
-## eval-smoke (quality gate on PRs)
+## eval-smoke (quality gates on PRs)
+
+Two gates in one job (ADR-031):
+1. **Retrieval smoke** - always (no secret needed): the ~21 smoke items through filters + hybrid
+   search only, gated on `context_has_numbers` and `mrr` (`smoke` profile).
+2. **Generation smoke** - only when the `ANTHROPIC_API_KEY` secret exists: the same items through
+   the real generator, deterministic metrics.
+
+Qdrant runs via `docker run` with its storage in `.cache/qdrant`, restored from the Actions cache
+together with the embedding models. The snapshot is indexed only on a cache miss (snapshot,
+`uv.lock`, indexing code or Qdrant version changed); a cache hit saves ~8 minutes.
+
+The original description of the generation gate:
 Runs only if the PR touches `src/` (code and prompts), `eval/datasets/`, `eval/snapshots/`,
 `eval/thresholds.yaml`, `pyproject.toml`, `uv.lock` or the workflows themselves. It indexes the committed chunk snapshot
 (`eval/snapshots/smoke_chunks.jsonl.gz`, no SEC access), asks the ~20 stratified smoke items with
 the real generator (LLM cache off), computes deterministic metrics only and fails on the `smoke`
 thresholds. The report is in the job summary and as an artifact.
 
-It is skipped with a warning (not failed) when the golden dataset/snapshot are not committed yet,
-or when `ANTHROPIC_API_KEY` is unavailable (PRs from forks get no secrets).
+Without the dataset/snapshot the whole job is skipped with a warning; without
+`ANTHROPIC_API_KEY` (or on PRs from forks, which get no secrets) only the generation gate is
+skipped, with a notice.
 
 ## eval-full (manual; nightly later)
 Runs only on manual dispatch for now: the nightly schedule is commented out in the workflow until
