@@ -78,20 +78,19 @@ jobs:
             echo "eval=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # Retrieval gate always (no secret needed); generation gate only when the API key exists.
+  # The Qdrant index of the snapshot is cached: re-indexing (~8 min on a runner) happens only
+  # when the snapshot, the dependencies or the indexing code change. ADR-031.
   eval-smoke:
     needs: [changes, lint-and-test]
     if: needs.changes.outputs.eval == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      qdrant:
-        image: qdrant/qdrant:v1.20.0
-        ports:
-          - 6333:6333
+    timeout-minutes: 30
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       LLM_CACHE_ENABLED: "false" # ADR-004: the gate must exercise the real generator
       FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.cache/fastembed
+      QDRANT_STORAGE: ${{ github.workspace }}/.cache/qdrant
       VERSION: v1
     steps:
       - uses: actions/checkout@v6
@@ -102,39 +101,61 @@ jobs:
       - name: Check prerequisites
         id: ready
         run: |
-          missing=""
+          data=true
           for f in "eval/datasets/golden_${VERSION}.jsonl" "eval/datasets/golden_${VERSION}.meta.json" "eval/snapshots/smoke_chunks.jsonl.gz"; do
-            [ -f "$f" ] || missing="$missing $f"
+            [ -f "$f" ] || { echo "::warning title=eval-smoke skipped::missing $f"; data=false; }
           done
-          [ -n "$ANTHROPIC_API_KEY" ] || missing="$missing secret:ANTHROPIC_API_KEY"
-          if [ -n "$missing" ]; then
-            echo "::warning title=eval-smoke skipped::missing:$missing (dataset not built yet, or a fork PR without secrets)"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+          echo "data=$data" >> "$GITHUB_OUTPUT"
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo "llm=true" >> "$GITHUB_OUTPUT"
           else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=generation smoke skipped::no ANTHROPIC_API_KEY secret (or a fork PR); retrieval gate still runs"
+            echo "llm=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Cache embedding models
-        if: steps.ready.outputs.ready == 'true'
+      - name: Cache embedding models and snapshot index
+        if: steps.ready.outputs.data == 'true'
+        id: cache
         uses: actions/cache@v5
         with:
-          path: .cache/fastembed
-          key: fastembed-${{ hashFiles('uv.lock') }}
+          path: |
+            .cache/fastembed
+            .cache/qdrant
+          key: smoke-index-${{ hashFiles('eval/snapshots/smoke_chunks.jsonl.gz', 'uv.lock', 'src/filingsqa/index/**', 'src/filingsqa/ingest/models.py', 'docker-compose.yml') }}
+      - name: Start Qdrant (storage from cache)
+        if: steps.ready.outputs.data == 'true'
+        run: |
+          mkdir -p "$QDRANT_STORAGE"
+          docker run -d --name qdrant -p 6333:6333 -v "$QDRANT_STORAGE:/qdrant/storage" qdrant/qdrant:v1.20.0
+          for _ in $(seq 1 30); do curl -sf http://localhost:6333/healthz && exit 0; sleep 1; done
+          exit 1
       - name: Validate golden dataset (immutability, traceability)
-        if: steps.ready.outputs.ready == 'true'
+        if: steps.ready.outputs.data == 'true'
         run: uv run filingsqa dataset validate --version "$VERSION" --no-with-chunks
-      - name: Index chunk snapshot
-        if: steps.ready.outputs.ready == 'true'
+      - name: Index chunk snapshot (cache miss only)
+        if: steps.ready.outputs.data == 'true' && steps.cache.outputs.cache-hit != 'true'
         run: uv run filingsqa index --chunks eval/snapshots/smoke_chunks.jsonl.gz
-      - name: Smoke eval (deterministic metrics, quality gate)
-        if: steps.ready.outputs.ready == 'true'
+      - name: Retrieval smoke (no LLM, quality gate)
+        if: steps.ready.outputs.data == 'true'
+        run: uv run filingsqa eval run --version "$VERSION" --subset smoke --retrieval-only --out eval/reports/smoke-retrieval
+      - name: Generation smoke (real generator, deterministic metrics, quality gate)
+        if: steps.ready.outputs.data == 'true' && steps.ready.outputs.llm == 'true'
         run: uv run filingsqa eval run --version "$VERSION" --subset smoke --no-judge --out eval/reports/smoke
       - name: Job summary
-        if: always() && steps.ready.outputs.ready == 'true'
-        run: '[ -f eval/reports/smoke/report.md ] && cat eval/reports/smoke/report.md >> "$GITHUB_STEP_SUMMARY" || true'
-      - name: Upload report
-        if: always() && steps.ready.outputs.ready == 'true'
+        if: always() && steps.ready.outputs.data == 'true'
+        run: |
+          for r in eval/reports/smoke-retrieval/report.md eval/reports/smoke/report.md; do
+            [ -f "$r" ] && cat "$r" >> "$GITHUB_STEP_SUMMARY"
+          done
+          true
+      - name: Make cached Qdrant storage readable for the cache upload
+        if: always() && steps.ready.outputs.data == 'true'
+        run: |
+          docker stop qdrant || true
+          sudo chown -R "$(id -u):$(id -g)" "$QDRANT_STORAGE" || true
+      - name: Upload reports
+        if: always() && steps.ready.outputs.data == 'true'
         uses: actions/upload-artifact@v6
         with:
-          name: eval-smoke-report
-          path: eval/reports/smoke/
+          name: eval-smoke-reports
+          path: eval/reports/
           if-no-files-found: ignore

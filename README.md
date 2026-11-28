@@ -176,10 +176,26 @@ on category means with a safety margin ([ADR-013](docs/DECISIONS.md)).
 ## Results
 
 <!-- results:start -->
-_No results yet._ The suite has not been run against the real corpus: the development sandbox had
-no access to SEC, Hugging Face or the Anthropic API. After the first full run, this table is
-written by `uv run filingsqa eval results-table --run eval/reports/<run>/results.json --update-readme`
-and shows mean scores per category, plus the dataset, prompt and model versions of that run.
+**Retrieval** (golden_v1, 214 items, full corpus of 15 filings; `filingsqa eval run --retrieval-only`).
+`context_has_numbers` = the expected value is present in the retrieved context.
+
+| category | items | context_has_numbers | mrr | contextual_precision |
+|---|---|---|---|---|
+| numeric | 106 | 0.90 | 0.93 | 0.83 |
+| comparison | 30 | 0.90 | 0.98 | 0.92 |
+| qualitative | 30 | - | 0.83 | 0.65 |
+| temporal | 20 | 0.88 | 0.64 | 0.56 |
+| adversarial | 28 | 1.00 | 1.00 | 0.84 |
+| **overall** | 214 | 0.90 | 0.91 | 0.80 |
+
+Retrieval settings: hybrid dense + BM25 with deterministic RRF, top_k=16, each company gets
+top_k chunks in comparisons, soft fiscal-period boost. Starting point before tuning (top_k=8):
+context_has_numbers 0.55 overall, 0.25 on comparisons. How each step was measured:
+[ADR-028](docs/DECISIONS.md), ADR-029, ADR-030 (a rejected experiment).
+
+**Generation and LLM-judge metrics: not measured yet** (no API key in the development
+environment so far). After the first full run this section is regenerated with
+`uv run filingsqa eval results-table --run eval/reports/<run>/results.json --update-readme`.
 <!-- results:end -->
 
 ## Bugs found

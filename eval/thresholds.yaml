@@ -37,8 +37,12 @@ smoke:
   overall:
     behavior_match: 0.70
     citation_validity: 0.70
+    # Retrieval on the snapshot measured 1.00 (easier corpus): these catch regressions only.
+    mrr: 0.70
   numeric:
     numeric_accuracy: 0.65
+    context_has_numbers: 0.65
+  comparison:
     context_has_numbers: 0.65
   adversarial:
     behavior_match: 0.65
