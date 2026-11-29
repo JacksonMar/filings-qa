@@ -188,3 +188,73 @@ def test_caption_stops_at_previous_table(meta):
     tables = [c.text for c in chunk_sections([section], meta, CFG) if c.content_type == "table"]
 
     assert tables == ["x | 1", "(In millions)\ny | 2"]
+
+
+@pytest.mark.parametrize(
+    ("title", "is_title"),
+    [
+        ("CONSOLIDATED BALANCE SHEETS", True),
+        ("Condensed Consolidated Statements of Income (Unaudited)", True),
+        ("Consolidated Statements of Cash Flows", True),
+        ("CONSOLIDATED STATEMENTS OF CHANGES IN SHAREHOLDERS' EQUITY", True),
+        ("Consolidated Statements of Comprehensive Loss", True),
+        ("INCOME STATEMENTS", True),  # Microsoft style
+        ("CASH FLOWS STATEMENTS", True),
+        ("STOCKHOLDERS' EQUITY STATEMENTS", True),
+        ("JPMorgan Chase & Co.", False),
+        ("(In millions)", False),
+        ("Item 8. Financial Statements and Supplementary Data", False),
+        ("Refer to the consolidated balance sheets for details.", False),
+        ("The consolidated statements of income are presented below.", False),
+    ],
+)
+def test_statement_title_detector(title, is_title):
+    from filingsqa.ingest.chunking import STATEMENT_TITLE
+
+    assert bool(STATEMENT_TITLE.match(title)) is is_title
+
+
+def test_statement_title_is_prepended_but_page_headers_are_not(meta):
+    section = Section("item_8", "FS", [
+        Block("text", "Consolidated Balance Sheets"),
+        Block("text", "JPMorgan Chase & Co."),  # page header between title and table
+        Block("text", "(In millions)"),
+        Block("table", "Total assets | $206,803 | $111,601"),
+    ])  # fmt: skip
+    cfg = ChunkingConfig(statement_titles=True)
+
+    table = next(c for c in chunk_sections([section], meta, cfg) if c.content_type == "table")
+
+    assert (
+        table.text
+        == "Consolidated Balance Sheets\n(In millions)\nTotal assets | $206,803 | $111,601"
+    )
+
+
+def test_statement_title_search_stops_at_long_text_or_table(meta):
+    section = Section("item_8", "FS", [
+        Block("text", "Consolidated Balance Sheets"),
+        Block("text", "This paragraph is long enough to stop the lookback. " * 6),
+        Block("text", "(In millions)"),
+        Block("table", "x | 1"),
+    ])  # fmt: skip
+
+    table = next(
+        c
+        for c in chunk_sections([section], meta, ChunkingConfig(statement_titles=True))
+        if c.content_type == "table"
+    )
+
+    assert table.text == "(In millions)\nx | 1"
+
+
+def test_cli_ingest_defaults_match_chunking_config():
+    """Regression (EV-7): the CLI kept a rejected experiment's value as its default."""
+    import inspect
+
+    from filingsqa.cli import ingest
+
+    params = inspect.signature(ingest).parameters
+    assert params["caption_blocks"].default == ChunkingConfig().max_caption_blocks == 1
+    assert params["statement_titles"].default == ChunkingConfig().statement_titles
+    assert params["max_table_words"].default == ChunkingConfig().max_table_words

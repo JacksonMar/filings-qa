@@ -11,6 +11,7 @@ from filingsqa.companies import COMPANIES
 from filingsqa.config import get_settings
 from filingsqa.edgar.client import EdgarClient, submissions_url
 from filingsqa.edgar.manifest import Manifest, parse_submissions, select_filings
+from filingsqa.ingest.chunking import ChunkingConfig
 from filingsqa.ingest.pipeline import (
     build_chunks,
     download_companyfacts,
@@ -65,17 +66,30 @@ def ingest(
     download: Annotated[bool, typer.Option(help="Download missing raw files")] = True,
     caption_blocks: Annotated[
         int, typer.Option(help="Text blocks above a table used as caption")
-    ] = 2,
+    ] = ChunkingConfig.max_caption_blocks,
+    statement_titles: Annotated[
+        bool, typer.Option(help="Prepend detected statement titles (experiment)")
+    ] = ChunkingConfig.statement_titles,
+    max_table_words: Annotated[
+        int, typer.Option(help="Split tables larger than this")
+    ] = ChunkingConfig.max_table_words,
 ) -> None:
-    """Download pinned filings + XBRL companyfacts, then parse and chunk into JSONL."""
-    from filingsqa.ingest.chunking import ChunkingConfig
+    """Download pinned filings + XBRL companyfacts, then parse and chunk into JSONL.
 
+    Option defaults are read from ChunkingConfig, so the CLI cannot drift from the library
+    (it did once: EV-7).
+    """
     m = Manifest.load(manifest)
     if download:
         with _client() as client:
             download_filings(m, raw_dir, client)
             download_companyfacts(sorted({f.ticker for f in m.filings}), FACTS_DIR, client)
-    reports = build_chunks(m, raw_dir, out, ChunkingConfig(max_caption_blocks=caption_blocks))
+    cfg = ChunkingConfig(
+        max_caption_blocks=caption_blocks,
+        statement_titles=statement_titles,
+        max_table_words=max_table_words,
+    )
+    reports = build_chunks(m, raw_dir, out, cfg)
     for r in reports:
         flag = " WARN" if r.warnings else ""
         typer.echo(f"{r.ticker:5} {r.form:5} {r.period:12} {r.n_chunks:5} chunks{flag}")

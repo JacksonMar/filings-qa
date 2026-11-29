@@ -20,6 +20,21 @@ from filingsqa.ingest.html_to_text import Block
 from filingsqa.ingest.models import Chunk, FilingMeta
 from filingsqa.ingest.sections import Section
 
+# Titles of the primary financial statements, as filers write them above the tables.
+STATEMENT_TITLE = re.compile(
+    r"^(?:"
+    # "Consolidated Balance Sheets", "Condensed Consolidated Statements of Income", ...
+    r"(?:condensed\s+)?consolidated\s+(?:"
+    r"balance\s+sheets?"
+    r"|statements?\s+of\s+(?:income|operations|earnings|comprehensive\s+(?:income|loss)"
+    r"|cash\s+flows|financial\s+(?:position|condition)"
+    r"|(?:changes\s+in\s+)?(?:stockholders|shareholders)'?\s+equity))"
+    # Microsoft style: "INCOME STATEMENTS", "BALANCE SHEETS", "CASH FLOWS STATEMENTS", ...
+    r"|(?:comprehensive\s+)?income\s+statements|balance\s+sheets"
+    r"|cash\s+flows?\s+statements|(?:stockholders|shareholders)'?\s+equity\s+statements"
+    r")\b[^.]{0,60}$",
+    re.IGNORECASE,
+)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\"'])")
 
 
@@ -32,6 +47,10 @@ class ChunkingConfig:
     # How many short text blocks right above a table form its caption. 2 was tried to keep the
     # statement title with the units line and made retrieval worse (ADR-030), so 1 it is.
     max_caption_blocks: int = 1
+    # Experiment (ADR-032): prepend a detected financial-statement title ("Consolidated Balance
+    # Sheets") found among the few short blocks above a table, ignoring any other short block.
+    statement_titles: bool = False
+    statement_title_lookback: int = 4
 
 
 def word_count(text: str) -> int:
@@ -152,7 +171,20 @@ class _SectionChunker:
             ):
                 break
             lines.insert(0, block.text)
+        if self.config.statement_titles:
+            title = self._statement_title(preceding)
+            if title and title not in lines:
+                lines.insert(0, title)
         return "".join(line + "\n" for line in lines)
+
+    def _statement_title(self, preceding: list[Block]) -> str | None:
+        """Nearest statement title among the short text blocks right above a table."""
+        for block in list(reversed(preceding))[: self.config.statement_title_lookback]:
+            if block.kind != "text" or word_count(block.text) > self.config.max_caption_words:
+                return None
+            if STATEMENT_TITLE.match(block.text.strip()):
+                return block.text.strip()
+        return None
 
     def run(self) -> list[Chunk]:
         seen: list[Block] = []
