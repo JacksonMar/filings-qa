@@ -428,3 +428,20 @@ comparison 0.00). Qdrant runs via `docker run` with storage in a cached director
 indexing happens only when the snapshot, `uv.lock`, the indexing code or Qdrant change.
 **Alternatives.** Keep skipping until the secret exists (no gate at all); index on every run
 (~8 min of CI per PR); commit precomputed vectors (~3 MB of floats in git, model-version coupled).
+
+## ADR-032: Statement-title detector — measured, no gain, kept off
+**Context.** ADR-030's lesson: the statement title was the right signal, the "any short line
+above a table" rule was the problem (noise). This experiment captions only *detected* primary
+statement titles (`STATEMENT_TITLE`: "Consolidated Balance Sheets", "Condensed Consolidated
+Statements of Income", Microsoft's "INCOME STATEMENTS" style), looking back up to 4 short blocks.
+**Result.** Clean detection: titles added to 44 table chunks (AAPL, NVDA, TSLA, JPM), no page
+headers or cross-references. Microsoft already had them (title directly above the table).
+Retrieval-only eval on golden_v2 vs. the current index:
+titles: context_has_numbers 0.90 -> 0.89 (better 0, worse 1); titles + 300-word table pieces:
+0.90 -> 0.90 (better 2, worse 2). Of the 16 targeted misses, 0 resp. 1 fixed.
+**Why.** The titles landed in the right chunks, but ranks barely moved (e.g. NVIDIA total assets
+21 -> 23, Tesla operating income 22 -> 22, Apple Q2 operating income 23 -> 20). The bottleneck
+is ranking, not chunk text: a question like "What were NVIDIA's total assets at the end of fiscal
+year 2026?" is similar to dozens of NVIDIA FY2026 chunks, and a long numeric table embeds
+poorly. That points to a re-ranking stage (cross-encoder over the top ~50), not chunking.
+**Decision.** `statement_titles` stays available but off. Next candidate: cross-encoder re-ranker.

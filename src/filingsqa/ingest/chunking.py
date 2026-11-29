@@ -47,8 +47,8 @@ class ChunkingConfig:
     # How many short text blocks right above a table form its caption. 2 was tried to keep the
     # statement title with the units line and made retrieval worse (ADR-030), so 1 it is.
     max_caption_blocks: int = 1
-    # Experiment (ADR-032): prepend a detected financial-statement title ("Consolidated Balance
-    # Sheets") found among the few short blocks above a table, ignoring any other short block.
+    # Prepend a detected financial-statement title ("Consolidated Balance Sheets") found among
+    # the few short blocks above a table. Measured with no retrieval gain, so off (ADR-032).
     statement_titles: bool = False
     statement_title_lookback: int = 4
 
