@@ -62,3 +62,48 @@ def test_boost_is_passed_to_every_search():
     Retriever(backend, top_k=4).retrieve("q", SearchFilter(tickers=("MSFT", "AAPL")), boost=boost)
 
     assert backend.boosts == [boost, boost]
+
+
+class ReverseReranker:
+    """Fake cross-encoder: puts the last candidate first, records what it was given."""
+
+    def __init__(self):
+        self.calls = []
+
+    def rerank(self, query, hits, limit):
+        self.calls.append((query, [h.chunk_id for h in hits], limit))
+        return list(reversed(hits))[:limit]
+
+
+def test_reranker_sees_more_candidates_and_picks_top_k():
+    backend, reranker = _backend(), ReverseReranker()
+
+    hits = Retriever(backend, top_k=2, reranker=reranker, rerank_candidates=5).retrieve(
+        "q", SearchFilter(tickers=("AAPL",))
+    )
+
+    assert backend.calls[0][2] == 5  # over-fetched candidates
+    assert len(reranker.calls[0][1]) == 5
+    assert [h.chunk_id for h in hits] == reranker.calls[0][1][::-1][:2]
+
+
+def test_reranker_runs_per_company_in_comparisons():
+    backend, reranker = _backend(), ReverseReranker()
+
+    hits = Retriever(
+        backend, top_k=2, multi_ticker="each", reranker=reranker, rerank_candidates=4
+    ).retrieve("q", SearchFilter(tickers=("MSFT", "AAPL")))
+
+    assert [c[1].tickers for c in backend.calls] == [("MSFT",), ("AAPL",)]
+    assert len(reranker.calls) == 2
+    assert {h.payload["ticker"] for h in hits} == {"MSFT", "AAPL"}
+
+
+def test_rerank_text_includes_context_header():
+    from filingsqa.index.rerank import rerank_text
+    from tests.fakes import make_chunk, make_hit
+
+    hit = make_hit(make_chunk("NVDA", "Total assets | $206,803"))
+
+    assert rerank_text(hit).startswith("NVDA Corp (NVDA)")
+    assert rerank_text(hit).endswith("Total assets | $206,803")
