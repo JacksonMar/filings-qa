@@ -176,14 +176,14 @@ on category means with a safety margin ([ADR-013](docs/DECISIONS.md)).
 ## Results
 
 <!-- results:start -->
-**Retrieval** (golden_v1, 214 items, full corpus of 15 filings; `filingsqa eval run --retrieval-only`).
+**Retrieval** (golden_v2, 214 items, full corpus of 15 filings; `filingsqa eval run --retrieval-only`).
 `context_has_numbers` = the expected value is present in the retrieved context.
 
 | category | items | context_has_numbers | mrr | contextual_precision |
 |---|---|---|---|---|
 | numeric | 106 | 0.90 | 0.93 | 0.83 |
 | comparison | 30 | 0.90 | 0.98 | 0.92 |
-| qualitative | 30 | - | 0.83 | 0.65 |
+| qualitative | 30 | - | 0.83 | 0.64 |
 | temporal | 20 | 0.88 | 0.64 | 0.56 |
 | adversarial | 28 | 1.00 | 1.00 | 0.84 |
 | **overall** | 214 | 0.90 | 0.91 | 0.80 |

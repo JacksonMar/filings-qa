@@ -156,7 +156,7 @@ def dataset_build(
 
 @dataset_app.command("validate")
 def dataset_validate(
-    version: Annotated[str, typer.Option()] = "v1",
+    version: Annotated[str, typer.Option()] = "v2",
     with_chunks: Annotated[bool, typer.Option(help="Also check answerability vs chunks")] = True,
 ) -> None:
     """Dataset QA: structure, traceability to the manifest, answerability in the corpus."""
@@ -184,7 +184,7 @@ SNAPSHOT_PATH = Path("eval/snapshots/smoke_chunks.jsonl.gz")
 
 @dataset_app.command("snapshot")
 def dataset_snapshot(
-    version: Annotated[str, typer.Option()] = "v1",
+    version: Annotated[str, typer.Option()] = "v2",
     distractors: Annotated[int, typer.Option(help="Extra chunks per filing")] = 60,
 ) -> None:
     """Write the committed chunk snapshot the CI smoke gate indexes (no SEC access in CI)."""
@@ -227,7 +227,7 @@ REPORTS_DIR = Path("eval/reports")
 
 @eval_app.command("run")
 def eval_run(
-    version: Annotated[str, typer.Option(help="Golden dataset version")] = "v1",
+    version: Annotated[str, typer.Option(help="Golden dataset version")] = "v2",
     subset: Annotated[str, typer.Option(help="full | smoke")] = "full",
     judge: Annotated[bool, typer.Option(help="Also run LLM-judge metrics")] = True,
     limit: Annotated[int | None, typer.Option(help="Only the first N items (debugging)")] = None,

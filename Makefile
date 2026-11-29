@@ -36,7 +36,7 @@ down: ## Stop Qdrant
 	docker compose down
 
 AS_OF ?= 2026-11-17
-VERSION ?= v1
+VERSION ?= v2
 manifest: ## Pin latest 10-K + two 10-Q per company as of AS_OF (commit the result)
 	uv run filingsqa build-manifest --as-of $(AS_OF)
 

@@ -39,7 +39,7 @@ cost tokens. Manual runs can disable the judge or pick one category.
 
 ## Setup checklist
 1. Repository secrets: `ANTHROPIC_API_KEY`, `SEC_USER_AGENT` (e.g. `FilingsQA you@example.com`).
-2. Commit `data/manifest/filings.json` (`make manifest`), `eval/datasets/golden_v1.jsonl` +
+2. Commit `data/manifest/filings.json` (`make manifest`), `eval/datasets/golden_vN.jsonl` +
    `.meta.json` (`make dataset`), and `eval/snapshots/smoke_chunks.jsonl.gz` (`make snapshot`).
 3. Branch protection on `main`: require `lint-and-test`, `integration` and `eval-smoke`.
    A path-filtered-out `eval-smoke` shows as *skipped*, which GitHub treats as passing.

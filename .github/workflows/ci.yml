@@ -91,7 +91,7 @@ jobs:
       LLM_CACHE_ENABLED: "false" # ADR-004: the gate must exercise the real generator
       FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.cache/fastembed
       QDRANT_STORAGE: ${{ github.workspace }}/.cache/qdrant
-      VERSION: v1
+      VERSION: v2
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7

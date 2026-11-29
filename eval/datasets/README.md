@@ -34,6 +34,11 @@ Never edit a released `golden_vN.jsonl`. Fix the generator or a hand-written fil
 note the change below. Eval reports always record which version they used.
 
 ## Changelog
+- v2 — 2026-11-29, same manifest and corpus as v1. 214 items (same counts). All 30 hand-written
+  qualitative items verified by a human against the filing text, using a verification sheet with
+  real quotes per key fact; 8 of them got specific verbatim key facts instead of generic words
+  (EV-6), and `qual-jpm-cybersecurity` also accepts MD&A. Dataset QA: 0 errors, 0 warnings.
+  Default version for the CLI, Makefile and CI from now on.
 - v1 — 2026-11-19, manifest as of 2026-11-17 (15 filings). 214 items: numeric 106, comparison 30,
   qualitative 30, adversarial 28, temporal 20. Dataset QA: 0 errors; the 30 hand-written
   qualitative items are still `verified: false` (key facts were checked against the chunks, a
