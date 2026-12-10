@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     # Soft period boost: an extra ranked list restricted to the fiscal year / form the question
     # mentions, fused with RRF. Nothing is filtered out (ADR-029).
     retrieval_period_boost: bool = True
+    # Optional cross-encoder re-ranking of the top hybrid candidates (ADR-033). None = off.
+    reranker_model: str | None = None
+    rerank_candidates: int = Field(default=50, ge=1, le=200)
     retrieval_prefetch_k: int = Field(default=40, ge=1, le=200)
 
     @field_validator("sec_user_agent")

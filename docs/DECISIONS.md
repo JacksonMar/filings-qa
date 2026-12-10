@@ -428,3 +428,50 @@ comparison 0.00). Qdrant runs via `docker run` with storage in a cached director
 indexing happens only when the snapshot, `uv.lock`, the indexing code or Qdrant change.
 **Alternatives.** Keep skipping until the secret exists (no gate at all); index on every run
 (~8 min of CI per PR); commit precomputed vectors (~3 MB of floats in git, model-version coupled).
+
+## ADR-032: Statement-title detector — measured, no gain, kept off
+**Context.** ADR-030's lesson: the statement title was the right signal, the "any short line
+above a table" rule was the problem (noise). This experiment captions only *detected* primary
+statement titles (`STATEMENT_TITLE`: "Consolidated Balance Sheets", "Condensed Consolidated
+Statements of Income", Microsoft's "INCOME STATEMENTS" style), looking back up to 4 short blocks.
+**Result.** Clean detection: titles added to 44 table chunks (AAPL, NVDA, TSLA, JPM), no page
+headers or cross-references. Microsoft already had them (title directly above the table).
+Retrieval-only eval on golden_v2 vs. the current index:
+titles: context_has_numbers 0.90 -> 0.89 (better 0, worse 1); titles + 300-word table pieces:
+0.90 -> 0.90 (better 2, worse 2). Of the 16 targeted misses, 0 resp. 1 fixed.
+**Why.** The titles landed in the right chunks, but ranks barely moved (e.g. NVIDIA total assets
+21 -> 23, Tesla operating income 22 -> 22, Apple Q2 operating income 23 -> 20). The bottleneck
+is ranking, not chunk text: a question like "What were NVIDIA's total assets at the end of fiscal
+year 2026?" is similar to dozens of NVIDIA FY2026 chunks, and a long numeric table embeds
+poorly. That points to a re-ranking stage (cross-encoder over the top ~50), not chunking.
+**Decision.** `statement_titles` stays available but off. Next candidate: cross-encoder re-ranker.
+
+## ADR-033: Cross-encoder re-ranker — measured, quality/latency trade-off, kept off
+**Context.** ADR-032 showed the remaining misses are a ranking problem: the right statement
+table exists but ranks ~20-29 for a query similar to dozens of chunks of the same filing. A
+cross-encoder reads query and chunk together, so it can score a table row against the question.
+Implemented as an optional stage (`RERANKER_MODEL`, fastembed `TextCrossEncoder`): hybrid search
+over-fetches `RERANK_CANDIDATES` (50) per ticker, the cross-encoder reorders them, top_k=16 are kept.
+**Result.** Retrieval-only eval on golden_v2, same index, 4 CPU cores, no GPU:
+
+| variant | context_has_numbers | mrr | contextual_precision | items missing the number | sec / question |
+|---|---|---|---|---|---|
+| no re-ranker (current) | 0.90 | 0.91 | 0.80 | 16 | 0.06 |
+| ms-marco-MiniLM-L-6-v2 (90 MB) | 0.86 | 0.75 | 0.64 | 22 | 3.7 |
+| jina-reranker-v1-turbo-en | 0.72 | 0.85 | 0.68 | 46 | 5.7 |
+| bge-reranker-base (1 GB) | **0.95** | 0.84 | 0.70 | **7** | 21 |
+
+bge-reranker-base fixes 14 of the 16 targeted misses (numeric 0.90 -> 0.97, comparison
+0.90 -> 0.97) but adds 5 new misses (Tesla diluted EPS for two quarters, two false-premise items,
+one year-over-year comparison), and pushes the expected section lower (mrr 0.91 -> 0.84): it
+prefers chunks that *talk about* the metric (MD&A sentences) over the statement the golden item
+points to. The small models are worse than no re-ranker: they were trained on web search
+(MS MARCO) and do not read financial tables.
+**Decision.** Keep the stage, off by default. The only quality win (bge) costs ~350x latency
+(21 s per question on CPU, ~75 min for the full eval, a 1 GB model download in CI) and still
+lowers mrr and precision. Not worth it for this project without a GPU.
+**What would be tried next.** (1) Fuse the re-ranker order with the hybrid order (RRF of both)
+instead of replacing it, to keep the 14 fixes without losing the sections hybrid already ranks
+well; (2) fewer candidates (e.g. 24) to cut latency; (3) an LLM re-ranker, which needs the API key.
+**Alternatives.** Enable bge by default (best context_has_numbers, unacceptable latency);
+MiniLM (fast enough, but measurably worse); stop at top_k=16 (current).
