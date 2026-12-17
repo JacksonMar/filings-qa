@@ -475,3 +475,32 @@ instead of replacing it, to keep the 14 fixes without losing the sections hybrid
 well; (2) fewer candidates (e.g. 24) to cut latency; (3) an LLM re-ranker, which needs the API key.
 **Alternatives.** Enable bge by default (best context_has_numbers, unacceptable latency);
 MiniLM (fast enough, but measurably worse); stop at top_k=16 (current).
+
+## ADR-034: Re-ranker fused with hybrid order (RRF) — best retrieval so far, opt-in
+**Context.** ADR-033: bge-reranker-base in "replace" mode fixed 14 of 16 misses but lowered mrr
+and precision, because it alone decided the order. New `RERANK_MODE=fuse`: the hybrid order and
+the cross-encoder order of the same candidates are combined with the existing deterministic RRF
+(k=60). A chunk must rank well in both lists to stay on top; one model alone cannot crown it.
+**Result.** Retrieval-only eval on golden_v2, same index, 4 CPU cores, bge-reranker-base:
+
+| variant | context_has_numbers | mrr | contextual_precision | items missing the number | sec / question |
+|---|---|---|---|---|---|
+| no re-ranker (default) | 0.90 | 0.91 | 0.80 | 16 | 0.06 |
+| replace, 50 candidates (ADR-033) | 0.95 | 0.84 | 0.70 | 7 | 21 |
+| **fuse, 24 candidates** | **0.97** | **0.92** | **0.80** | **5** | **7.7** |
+| fuse, 50 candidates | 0.96 | 0.92 | 0.79 | 6 | 18 |
+
+fuse/24 vs no re-ranker: 11 misses fixed, 0 new misses; numeric 0.90 -> 0.96, comparison
+0.90 -> 1.00, adversarial unchanged (1.00). Costs: comparison mrr 0.98 -> 0.90 (the second
+company's section moves a few places down) and per-item precision moves both ways (75 better,
+84 worse, mean unchanged). 24 candidates beat 50: with more candidates the cross-encoder can
+promote far-away chunks that the hybrid list barely knows (2 new misses at 50), and it is 2.3x slower.
+**Decision.** Keep the default off; document `RERANKER_MODEL=BAAI/bge-reranker-base`,
+`RERANK_MODE=fuse`, `RERANK_CANDIDATES=24` as the recommended "quality" setting. It is the first
+variant that improves context_has_numbers without lowering mrr or precision, but 7.7 s/question
+on CPU (~27 min for the full eval) and a 1 GB model download do not fit the CI smoke budget. The
+generation/judge run (needs the API key) will show whether 5 fewer missing numbers turn into
+fewer wrong answers; if yes, it becomes the default for `make eval` (not for CI smoke).
+**Alternatives.** "replace" mode (ADR-033, worse mrr/precision); 50 candidates (slower, not
+better); fuse with a small model (MiniLM was worse than nothing in ADR-033, not retried);
+a GPU runner (not available on free CI).
