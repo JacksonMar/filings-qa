@@ -107,3 +107,56 @@ def test_rerank_text_includes_context_header():
 
     assert rerank_text(hit).startswith("NVDA Corp (NVDA)")
     assert rerank_text(hit).endswith("Total assets | $206,803")
+
+
+def test_fuse_mode_scores_all_candidates_and_keeps_them():
+    backend, reranker = _backend(), ReverseReranker()
+
+    hits = Retriever(
+        backend, top_k=5, reranker=reranker, rerank_candidates=5, rerank_mode="fuse"
+    ).retrieve("q", SearchFilter(tickers=("AAPL",)))
+
+    assert reranker.calls[0][2] == 5  # the reranker orders every candidate, not just top_k
+    assert {h.chunk_id for h in hits} == set(reranker.calls[0][1])
+
+
+class MoveToFront:
+    """Fake cross-encoder: moves one candidate to the front, keeps the rest in hybrid order."""
+
+    def __init__(self, index):
+        self.index = index
+
+    def rerank(self, query, hits, limit):
+        picked = hits[self.index]
+        return [picked, *(h for h in hits if h is not picked)][:limit]
+
+
+def test_fuse_mode_agreement_on_top_wins():
+    backend = _backend()
+
+    hits = Retriever(
+        backend, top_k=2, reranker=MoveToFront(0), rerank_candidates=5, rerank_mode="fuse"
+    ).retrieve("q", SearchFilter(tickers=("AAPL",)))
+
+    hybrid = [
+        h.chunk_id for h in backend.hybrid_search("q", SearchFilter(tickers=("AAPL",)), 5, 40)
+    ]
+    assert [h.chunk_id for h in hits] == hybrid[:2]
+
+
+def test_fuse_mode_lifts_but_does_not_crown_a_reranker_only_favourite():
+    backend = _backend()
+    flt = SearchFilter(tickers=("AAPL",))
+    hybrid = [h.chunk_id for h in backend.hybrid_search("q", flt, 5, 40)]
+
+    replaced = Retriever(backend, top_k=5, reranker=MoveToFront(4), rerank_candidates=5).retrieve(
+        "q", flt
+    )
+    fused = Retriever(
+        backend, top_k=5, reranker=MoveToFront(4), rerank_candidates=5, rerank_mode="fuse"
+    ).retrieve("q", flt)
+
+    assert replaced[0].chunk_id == hybrid[4]  # replace: the cross-encoder alone decides
+    fused_ids = [h.chunk_id for h in fused]
+    assert fused_ids[0] == hybrid[0]  # fuse: hybrid's first stays first
+    assert fused_ids.index(hybrid[4]) < 4  # but the reranker's favourite moved up from last

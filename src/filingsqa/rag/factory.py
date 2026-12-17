@@ -34,6 +34,7 @@ def build_pipeline(settings: Settings, generate: bool = True) -> RAGPipeline:
         settings.retrieval_multi_ticker,
         reranker,
         settings.rerank_candidates,
+        settings.rerank_mode,
     )
     generator = (
         Generator(make_llm(settings, "generator"), settings.llm_max_tokens) if generate else None

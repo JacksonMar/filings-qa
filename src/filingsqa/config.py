@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # Optional cross-encoder re-ranking of the top hybrid candidates (ADR-033). None = off.
     reranker_model: str | None = None
     rerank_candidates: int = Field(default=50, ge=1, le=200)
+    # "replace": cross-encoder order is final; "fuse": RRF of hybrid and cross-encoder (ADR-034).
+    rerank_mode: Literal["replace", "fuse"] = "replace"
     retrieval_prefetch_k: int = Field(default=40, ge=1, le=200)
 
     @field_validator("sec_user_agent")

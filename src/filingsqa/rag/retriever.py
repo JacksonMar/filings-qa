@@ -3,7 +3,7 @@
 import math
 from typing import Literal, Protocol
 
-from filingsqa.index.qdrant_store import SearchFilter, SearchHit
+from filingsqa.index.qdrant_store import SearchFilter, SearchHit, reciprocal_rank_fusion
 from filingsqa.index.rerank import Reranker
 
 
@@ -27,6 +27,7 @@ class Retriever:
         multi_ticker: Literal["split", "each"] = "split",
         reranker: Reranker | None = None,
         rerank_candidates: int = 50,
+        rerank_mode: Literal["replace", "fuse"] = "replace",
     ) -> None:
         self.backend = backend
         self.top_k = top_k
@@ -34,17 +35,31 @@ class Retriever:
         self.multi_ticker = multi_ticker
         self.reranker = reranker
         self.rerank_candidates = rerank_candidates
+        self.rerank_mode = rerank_mode
 
     def _search(
         self, query: str, flt: SearchFilter, limit: int, boost: SearchFilter | None
     ) -> list[SearchHit]:
-        """Hybrid search; with a reranker, over-fetch candidates and let it pick `limit`."""
+        """Hybrid search; with a reranker, over-fetch candidates and re-order them.
+
+        "replace": the cross-encoder order is final. "fuse": the hybrid order and the
+        cross-encoder order are combined with RRF, so neither ranking alone decides (ADR-034).
+        """
         if self.reranker is None:
             return self.backend.hybrid_search(query, flt, limit, self.prefetch_k, boost)
         candidates = self.backend.hybrid_search(
             query, flt, max(limit, self.rerank_candidates), self.prefetch_k, boost
         )
-        return self.reranker.rerank(query, candidates, limit)
+        if self.rerank_mode == "replace":
+            return self.reranker.rerank(query, candidates, limit)
+        reranked = self.reranker.rerank(query, candidates, len(candidates))
+        return reciprocal_rank_fusion(
+            [
+                [(h.chunk_id, h.score, h.payload) for h in candidates],
+                [(h.chunk_id, h.score, h.payload) for h in reranked],
+            ],
+            limit,
+        )
 
     def retrieve(
         self,
